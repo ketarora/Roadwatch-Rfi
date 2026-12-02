@@ -106,7 +106,7 @@ export default function RfiDetail({ rfiId, ctx, onClose, onChanged }) {
 
               <div>
                 <div className="section-title">Request</div>
-                <p style={{ fontSize: 13.5, color: '#cfdae5' }}>{rfi.description || 'No description given.'}</p>
+                <p style={{ fontSize: 13.5, color: 'var(--text)' }}>{rfi.description || 'No description given.'}</p>
                 <dl className="meta-grid" style={{ marginTop: 14 }}>
                   <div><dt>Layer</dt><dd><LayerTag layer={rfi.layer} /></dd></div>
                   <div><dt>Contractor</dt><dd>{rfi.contractor?.org}<div className="cell-sub">{rfi.contractor?.name}</div></dd></div>

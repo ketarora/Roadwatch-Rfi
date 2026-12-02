@@ -150,7 +150,7 @@ export default function Register({ ctx }) {
                           {rfi.waitingHours === null ? (
                             <span className="muted tiny">—</span>
                           ) : (
-                            <span className={`mono ${overdue ? '' : 'muted'}`} style={{ fontSize: 12, whiteSpace: 'nowrap', color: overdue ? '#ffb3b9' : undefined }}>
+                            <span className={`mono ${overdue ? '' : 'muted'}`} style={{ fontSize: 12, whiteSpace: 'nowrap', color: overdue ? 'var(--danger)' : undefined }}>
                               {Math.round(rfi.waitingHours)} h {overdue && <Icon name="alert" size={11} />}
                             </span>
                           )}

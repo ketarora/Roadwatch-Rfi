@@ -92,7 +92,7 @@ export default function Dashboard({ ctx }) {
                     </span>
                     <span className="mono tiny muted">
                       {fmtKmShort(row.approvedKm)} / {fmtKmShort(data.package.end_m / 1000)} km
-                      {row.daysBehind !== null && row.daysBehind > 0 && <span style={{ color: '#ffb3b9' }}> · {row.daysBehind}d late</span>}
+                      {row.daysBehind !== null && row.daysBehind > 0 && <span style={{ color: 'var(--danger)' }}> · {row.daysBehind}d late</span>}
                     </span>
                   </div>
                   <div className="progress-track">

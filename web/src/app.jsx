@@ -2,6 +2,7 @@ import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { api } from './api.js';
 import { BrandMark, Icon, Loading, ToastProvider, useToast } from './ui.jsx';
 import { ROLE_LABEL } from './format.js';
+import { applyTheme, otherTheme, readTheme } from './theme.js';
 import Login from './pages/login.jsx';
 import Register from './pages/register.jsx';
 import Strip from './pages/strip.jsx';
@@ -10,15 +11,21 @@ import AdminPage from './pages/admin.jsx';
 import RfiDetail from './components/rfi-detail.jsx';
 
 const VIEWS = [
-  { id: 'register', label: 'Register', icon: 'register', title: 'RFI register', sub: 'Every request for inspection, in one queue' },
-  { id: 'strip', label: 'Strip view', icon: 'strip', title: 'Strip view', sub: 'Chainage across, layers down, coloured by approval' },
-  { id: 'dashboard', label: 'Progress', icon: 'dashboard', title: 'Progress dashboard', sub: 'Approved km against the monthly plan' },
-  { id: 'admin', label: 'Admin', icon: 'admin', title: 'Administration', sub: 'People, packages, layers and the audit trail' },
+  { id: 'register', key: '1', label: 'Register', icon: 'register', title: 'RFI register', sub: 'Every request for inspection, in one queue' },
+  { id: 'strip', key: '2', label: 'Strip view', icon: 'strip', title: 'Strip view', sub: 'Chainage across, layers down, coloured by approval' },
+  { id: 'dashboard', key: '3', label: 'Progress', icon: 'dashboard', title: 'Progress dashboard', sub: 'Approved km against the monthly plan' },
+  { id: 'admin', key: '4', label: 'Admin', icon: 'admin', title: 'Administration', sub: 'People, packages, layers and the audit trail' },
 ];
 
 const readHash = () => {
   const value = window.location.hash.replace('#/', '').replace('#', '');
   return VIEWS.some((view) => view.id === value) ? value : 'register';
+};
+
+const isTyping = (target) => {
+  if (!target) return false;
+  if (target.isContentEditable) return true;
+  return ['INPUT', 'TEXTAREA', 'SELECT'].includes(target.tagName);
 };
 
 function Shell() {
@@ -28,6 +35,7 @@ function Shell() {
   const [pkgId, setPkgId] = useState(null);
   const [openRfiId, setOpenRfiId] = useState(null);
   const [refreshKey, setRefreshKey] = useState(0);
+  const [theme, setTheme] = useState(readTheme);
 
   const loadMeta = useCallback(async () => {
     try {
@@ -47,10 +55,39 @@ function Shell() {
     return () => window.removeEventListener('hashchange', onHash);
   }, []);
 
-  const navigate = (id) => {
+  const navigate = useCallback((id) => {
     window.location.hash = `/${id}`;
     setView(id);
-  };
+  }, []);
+
+  const toggleTheme = useCallback(() => {
+    setTheme((current) => applyTheme(otherTheme(current)));
+  }, []);
+
+  // 1–4 jump between views, T flips the theme. Ignored while typing or in a dialog.
+  useEffect(() => {
+    const onKey = (event) => {
+      if (event.metaKey || event.ctrlKey || event.altKey) return;
+      if (isTyping(event.target)) return;
+      if (document.querySelector('[role="dialog"]')) return;
+
+      const target = VIEWS.find((item) => item.key === event.key);
+      if (target) {
+        const allowed = target.id !== 'admin' || ['admin', 'manager'].includes(auth.user?.role);
+        if (allowed) {
+          event.preventDefault();
+          navigate(target.id);
+        }
+        return;
+      }
+      if (event.key.toLowerCase() === 't') {
+        event.preventDefault();
+        toggleTheme();
+      }
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [auth.user, navigate, toggleTheme]);
 
   const signOut = async () => {
     await api.logout().catch(() => {});
@@ -88,7 +125,7 @@ function Shell() {
   if (!auth.user) return <Login onSignedIn={loadMeta} />;
 
   const active = VIEWS.find((item) => item.id === view) ?? VIEWS[0];
-  const navItems = VIEWS.filter((item) => (item.id === 'admin' ? auth.user.role === 'admin' || auth.user.role === 'manager' : true));
+  const navItems = VIEWS.filter((item) => (item.id === 'admin' ? ['admin', 'manager'].includes(auth.user.role) : true));
 
   return (
     <div className="app">
@@ -111,7 +148,7 @@ function Shell() {
             >
               <Icon name={item.icon} size={15} />
               {item.label}
-              {item.id === 'admin' && <span className="nav-badge">role</span>}
+              <kbd className="nav-key">{item.key}</kbd>
             </button>
           ))}
         </nav>
@@ -151,7 +188,15 @@ function Shell() {
                 ))}
               </div>
             )}
-            <span className="notice"><span className="dot" style={{ width: 6, height: 6, borderRadius: 99, background: '#35c08e', display: 'inline-block' }} /> live</span>
+            <button
+              className="btn btn-ghost btn-sm theme-toggle"
+              onClick={toggleTheme}
+              aria-pressed={theme === 'light'}
+              title={`${theme === 'dark' ? 'Light' : 'Dark'} theme (T)`}
+            >
+              <Icon name={theme === 'dark' ? 'sun' : 'moon'} size={14} />
+              <span className="theme-toggle-label">{theme === 'dark' ? 'Light' : 'Dark'}</span>
+            </button>
             <button className="btn btn-ghost btn-sm" onClick={() => { setRefreshKey((key) => key + 1); toast('Refreshed', 'ok'); }}>
               <Icon name="refresh" size={14} /> Refresh
             </button>

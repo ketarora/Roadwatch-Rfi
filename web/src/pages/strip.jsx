@@ -1,19 +1,40 @@
-import React from 'react';
+import React, { useState } from 'react';
 import { api } from '../api.js';
 import { Loading, SiteBanner, useApi } from '../ui.jsx';
 import { fmtChainage, fmtKm, fmtKmShort } from '../format.js';
 
 const TICKS = 20;
+const STATUS_WORD = {
+  approved: 'approved',
+  pending: 'under inspection',
+  rejected: 'rejected',
+  revoked: 'approval revoked',
+  blank: 'not started',
+};
+
+const segmentsOf = (row) => [
+  ...row.segments,
+  ...row.notStarted.map(([fromM, toM]) => ({ fromM, toM, status: 'blank' })),
+];
 
 export default function Strip({ ctx }) {
   const strip = useApi(() => api.strip(ctx.pkgId), [ctx.pkgId, ctx.refreshKey], { enabled: Boolean(ctx.pkgId) });
   const data = strip.data;
   const layers = data ? [...data.layers].reverse() : [];
+  const [probe, setProbe] = useState(null);
 
   const span = data ? data.package.end_m - data.package.start_m : 1;
   const left = (metres) => ((metres - data.package.start_m) / span) * 100;
   const approvedKm = data ? data.layers.reduce((sum, row) => sum + row.approvedKm, 0) : 0;
   const underKm = data ? data.layers.reduce((sum, row) => sum + row.underInspectionKm, 0) : 0;
+
+  const probeAt = (event, row) => {
+    const rect = event.currentTarget.getBoundingClientRect();
+    const ratio = Math.min(1, Math.max(0, (event.clientX - rect.left) / rect.width));
+    const metres = data.package.start_m + ratio * span;
+    const segment = segmentsOf(row).find((seg) => metres >= seg.fromM && metres <= seg.toM);
+    setProbe({ pct: ratio * 100, metres, layer: row.layer, segment });
+  };
 
   return (
     <div className="stack">
@@ -22,7 +43,7 @@ export default function Strip({ ctx }) {
           photo="/img/highway-aerial.jpg"
           kicker={`${data.package.code} · ${data.package.name}`}
           title="Six layers, one chainage, no gaps hidden"
-          meta={`${fmtChainage(data.package.start_m)} → ${fmtChainage(data.package.end_m)} · ${fmtKm(span / 1000, 0)} · click a stretch to open its RFI`}
+          meta={`${fmtChainage(data.package.start_m)} → ${fmtChainage(data.package.end_m)} · ${fmtKm(span / 1000, 0)}`}
           stats={[
             { label: 'km approved', value: fmtKmShort(approvedKm) },
             { label: 'km under inspection', value: fmtKmShort(underKm) },
@@ -36,16 +57,38 @@ export default function Strip({ ctx }) {
           {strip.loading && <Loading label="Loading strip" />}
           {strip.error && <span className="error-text">{strip.error.message}</span>}
 
-          <div className="strip-legend" style={{ marginBottom: 14 }}>
-            <span><i className="swatch approved" /> approved</span>
-            <span><i className="swatch pending" /> under inspection</span>
-            <span><i className="swatch rejected" /> rejected</span>
-            <span><i className="swatch revoked" /> approval revoked</span>
-            <span><i className="swatch blank" /> not started</span>
-            <span><i className="swatch risk" /> at risk</span>
+          <div className="strip-hud">
+            <div className="strip-legend">
+              <span><i className="swatch approved" /> approved</span>
+              <span><i className="swatch pending" /> under inspection</span>
+              <span><i className="swatch rejected" /> rejected</span>
+              <span><i className="swatch revoked" /> approval revoked</span>
+              <span><i className="swatch blank" /> not started</span>
+              <span><i className="swatch risk" /> at risk</span>
+            </div>
+
+            <div className={`strip-readout ${probe ? 'is-live' : ''}`} aria-live="polite">
+              {probe ? (
+                <>
+                  <b className="mono">{fmtChainage(Math.round(probe.metres / 5) * 5)}</b>
+                  <span className="strip-readout-layer">
+                    <i className="swatch" style={{ background: probe.layer.color }} />
+                    {probe.layer.code}
+                  </span>
+                  <span className="strip-readout-state">
+                    {probe.segment
+                      ? `${probe.segment.rfiCode ?? 'stretch'} · ${STATUS_WORD[probe.segment.status] ?? probe.segment.status}`
+                      : 'no request'}
+                  </span>
+                </>
+              ) : (
+                <span className="muted">Run the pointer across the strip to probe any chainage</span>
+              )}
+            </div>
           </div>
+
           {data && (
-            <div className="strip">
+            <div className="strip" onMouseLeave={() => setProbe(null)}>
               <div className="strip-inner">
                 <div className="strip-axis">
                   <div className="eyebrow">Layer</div>
@@ -63,7 +106,7 @@ export default function Strip({ ctx }) {
                 </div>
 
                 {layers.map((row) => {
-                  const segments = [...row.segments, ...row.notStarted.map(([fromM, toM]) => ({ fromM, toM, status: 'blank' }))];
+                  const segments = segmentsOf(row);
                   return (
                     <div className="strip-row" key={row.layer.id}>
                       <div className="strip-label">
@@ -73,7 +116,11 @@ export default function Strip({ ctx }) {
                         </strong>
                         <span>{fmtKmShort(row.approvedKm)} km approved</span>
                       </div>
-                      <div className="strip-track">
+                      <div
+                        className="strip-track"
+                        onMouseMove={(event) => probeAt(event, row)}
+                        onFocus={() => setProbe(null)}
+                      >
                         {segments.map((seg, index) => {
                           const width = left(seg.toM) - left(seg.fromM);
                           const isBlank = seg.status === 'blank';
@@ -90,6 +137,7 @@ export default function Strip({ ctx }) {
                             </button>
                           );
                         })}
+                        {probe && <span className="strip-probe" style={{ left: `${probe.pct}%` }} aria-hidden="true" />}
                       </div>
                     </div>
                   );

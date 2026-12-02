@@ -238,6 +238,10 @@ because "the UI hides the button" is not a security control:
 | malformed body | `400 VALIDATION` naming the field |
 | `/strip` vs `/api/does-not-exist` | HTML shell vs JSON `401` |
 
+`.github/workflows/ci.yml` runs both suites, the UI build and a boot smoke test on Ubuntu and Windows,
+Node 22 and 24 — the two platform defects found while auditing this (a Windows `EBUSY` on re-seed and the
+Node 24 test-glob change) are exactly what a single-OS CI would have missed.
+
 ---
 
 ## 8. The panel's scenario, reproducible in the UI

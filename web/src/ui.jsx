@@ -1,6 +1,32 @@
 import React, { createContext, useCallback, useContext, useEffect, useMemo, useState } from 'react';
 import { STATUS } from './format.js';
 
+/** A photographic project band: photo, one line of context, at most three numbers. */
+export function SiteBanner({ photo, kicker, title, meta, stats = [] }) {
+  return (
+    <section className="site-banner">
+      <img src={photo} alt="" aria-hidden="true" />
+      <div className="site-banner-body">
+        <div>
+          {kicker && <div className="eyebrow site-kicker">{kicker}</div>}
+          <h2 className="site-title">{title}</h2>
+          {meta && <div className="site-meta mono">{meta}</div>}
+        </div>
+        {stats.length > 0 && (
+          <div className="site-stats">
+            {stats.map((stat) => (
+              <div className="site-stat" key={stat.label}>
+                <span className="site-stat-value">{stat.value}</span>
+                <span className="site-stat-label">{stat.label}</span>
+              </div>
+            ))}
+          </div>
+        )}
+      </div>
+    </section>
+  );
+}
+
 /* ------------------------------------------------------------------- brand */
 
 export function BrandMark({ size = 38 }) {

@@ -43,7 +43,8 @@ export default function Dashboard({ ctx }) {
 
       <div className="two-col">
         <div className="card">
-          <div className="card-head">
+          <div className="card-head media">
+            <img src="/img/roller.jpg" alt="" aria-hidden="true" />
             <div>
               <div className="card-title">Planned against actual</div>
               <div className="card-sub">Cumulative km, from approved RFIs only</div>

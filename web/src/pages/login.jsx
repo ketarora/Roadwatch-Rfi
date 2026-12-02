@@ -3,6 +3,15 @@ import { api } from '../api.js';
 import { BrandMark, Icon, useApi, useToast } from '../ui.jsx';
 import { ROLE_LABEL } from '../format.js';
 
+const LAYERS = [
+  { code: 'BC', pct: 5, tone: '#8fa0b4' },
+  { code: 'DBM', pct: 12, tone: '#71808f' },
+  { code: 'WMM', pct: 30, tone: '#a9b7c5' },
+  { code: 'GSB', pct: 56, tone: '#d3ab5c' },
+  { code: 'SUB', pct: 56, tone: '#b98e52' },
+  { code: 'EMB', pct: 60, tone: '#8d6039' },
+];
+
 export default function Login({ onSignedIn }) {
   const toast = useToast();
   const accounts = useApi(() => api.demoAccounts(), []);
@@ -49,56 +58,77 @@ export default function Login({ onSignedIn }) {
     }
   };
 
+  // Pointer parallax on the site photograph: a few pixels of depth, no library.
+  const onMove = (event) => {
+    const el = event.currentTarget;
+    const rect = el.getBoundingClientRect();
+    const mx = ((event.clientX - rect.left) / rect.width - 0.5) * 16;
+    const my = ((event.clientY - rect.top) / rect.height - 0.5) * 12;
+    el.style.setProperty('--mx', `${mx.toFixed(1)}px`);
+    el.style.setProperty('--my', `${my.toFixed(1)}px`);
+  };
+
   return (
     <div className="login">
-      <section className="login-visual">
-        <div className="row" style={{ gap: 12 }}>
+      <section className="login-visual" onMouseMove={onMove}>
+        <img className="hero-photo" src="/img/paving-night.jpg" alt="" aria-hidden="true" />
+        <div className="hero-veil" />
+
+        <div className="hero-brand">
           <BrandMark size={42} />
           <div>
-            <div className="brand-name" style={{ fontSize: 17 }}>RoadWatch</div>
+            <div className="brand-name">RoadWatch</div>
             <div className="brand-sub">RFI workflow · layer progress</div>
           </div>
         </div>
 
-        <h1>Progress you can defend, stretch by stretch.</h1>
-        <p>
-          Contractors raise inspection requests along the chainage. Engineers approve, reject or split them.
-          Progress is calculated only from approved stretches — and the server refuses any layer that is
-          asked for before the one below it is approved.
-        </p>
+        <div className="hero-body">
+          <div>
+            <span className="hero-chip"><i />NH-48 · PKG-1 · live</span>
+            <h1>Progress you can <em>defend</em>, stretch by stretch.</h1>
+            <p>
+              Contractors raise inspection requests along the chainage. Engineers approve, reject or split them.
+              Progress comes only from approved stretches — and the server refuses any layer asked for before
+              the one below it is signed off.
+            </p>
+          </div>
 
-
-        <div className="login-layers">
-          <div className="eyebrow">PKG-1 · six layers · approved today</div>
-          {[
-            { code: 'BC', pct: 5, color: '#2f4858' },
-            { code: 'DBM', pct: 12, color: '#5b7185' },
-            { code: 'WMM', pct: 30, color: '#93a8b8' },
-            { code: 'GSB', pct: 56, color: '#c3ad72' },
-            { code: 'SUBGRADE', pct: 56, color: '#b9955f' },
-            { code: 'EMBANKMENT', pct: 60, color: '#a3724a' },
-          ].map((layer) => (
-            <div className="login-layer" key={layer.code}>
-              <span className="mono">{layer.code}</span>
-              <span className="track"><i style={{ width: `${layer.pct}%`, background: layer.color }} /></span>
-              <span className="mono">{layer.pct}%</span>
+          <div className="hero-stage" aria-hidden="true">
+            <div className="stage-glow" />
+            <div className="stack-3d">
+              {LAYERS.map((layer, index) => (
+                <div
+                  className="slab"
+                  key={layer.code}
+                  style={{
+                    transform: `translateZ(${index * 19}px)`,
+                    '--tone': layer.tone,
+                    animationDelay: `${0.05 * index}s`,
+                  }}
+                >
+                  <span
+                    className="slab-fill"
+                    style={{ width: `${layer.pct}%`, animationDelay: `${0.18 + 0.08 * index}s` }}
+                  />
+                  <span className="slab-code">{layer.code}</span>
+                </div>
+              ))}
             </div>
-          ))}
+          </div>
         </div>
 
-        <div className="login-points">
-          <div className="login-point"><span className="check">✓</span><div><b>Layer order enforced on chainage.</b> A WMM request over a GSB gap is refused, and the gap is named.</div></div>
-          <div className="login-point"><span className="check">✓</span><div><b>Partial approval splits the RFI.</b> The approved part counts, the rest returns as revision R2.</div></div>
-          <div className="login-point"><span className="check">✓</span><div><b>One winner, every time.</b> Two engineers deciding together: the second gets a clear conflict message.</div></div>
-          <div className="login-point"><span className="check">✓</span><div><b>Append-only audit.</b> Every change keeps who, what, old value, new value and when.</div></div>
+        <div className="hero-points">
+          <div className="login-point"><span className="check">✓</span><b>Layer order</b> enforced on chainage</div>
+          <div className="login-point"><span className="check">✓</span><b>Partial approvals</b> split into R2</div>
+          <div className="login-point"><span className="check">✓</span><b>One winner</b> when two decide at once</div>
         </div>
       </section>
 
       <section className="login-form">
         <form className="login-card" onSubmit={submit}>
           <div>
-            <h2 style={{ fontSize: 22, letterSpacing: '-0.02em' }}>Sign in</h2>
-            <p className="muted tinier" style={{ fontSize: 12.5, marginTop: 4 }}>
+            <h2 style={{ fontSize: 24 }}>Sign in</h2>
+            <p className="muted" style={{ fontSize: 12.5, marginTop: 6 }}>
               Demo accounts below use the password <span className="mono">demo1234</span>.
             </p>
           </div>
@@ -123,7 +153,7 @@ export default function Login({ onSignedIn }) {
           <div className="divider" />
           <div className="row" style={{ justifyContent: 'space-between' }}>
             <span className="eyebrow">One-click demo accounts</span>
-            <span className="tiny muted">panels: pick any role</span>
+            <span className="tiny muted">pick any role</span>
           </div>
           <div className="demo-list">
             {(accounts.data?.accounts ?? []).map((account) => (

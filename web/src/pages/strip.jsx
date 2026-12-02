@@ -1,6 +1,6 @@
 import React from 'react';
 import { api } from '../api.js';
-import { Loading, useApi } from '../ui.jsx';
+import { Loading, SiteBanner, useApi } from '../ui.jsx';
 import { fmtChainage, fmtKm, fmtKmShort } from '../format.js';
 
 const TICKS = 20;
@@ -12,19 +12,26 @@ export default function Strip({ ctx }) {
 
   const span = data ? data.package.end_m - data.package.start_m : 1;
   const left = (metres) => ((metres - data.package.start_m) / span) * 100;
+  const approvedKm = data ? data.layers.reduce((sum, row) => sum + row.approvedKm, 0) : 0;
+  const underKm = data ? data.layers.reduce((sum, row) => sum + row.underInspectionKm, 0) : 0;
 
   return (
     <div className="stack">
-      <div className="card">
-        <div className="card-head">
-          <div>
-            <div className="card-title">{data ? `${data.package.code} · ${data.package.name}` : 'Strip view'}</div>
-            <div className="card-sub">
-              {data && `${fmtChainage(data.package.start_m)} → ${fmtChainage(data.package.end_m)} · ${fmtKm((data.package.end_m - data.package.start_m) / 1000, 0)} · click a stretch to open its RFI`}
-            </div>
-          </div>
-        </div>
+      {data && (
+        <SiteBanner
+          photo="/img/highway-aerial.jpg"
+          kicker={`${data.package.code} · ${data.package.name}`}
+          title="Six layers, one chainage, no gaps hidden"
+          meta={`${fmtChainage(data.package.start_m)} → ${fmtChainage(data.package.end_m)} · ${fmtKm(span / 1000, 0)} · click a stretch to open its RFI`}
+          stats={[
+            { label: 'km approved', value: fmtKmShort(approvedKm) },
+            { label: 'km under inspection', value: fmtKmShort(underKm) },
+            { label: 'layers', value: data.layers.length },
+          ]}
+        />
+      )}
 
+      <div className="card">
         <div className="card-body">
           {strip.loading && <Loading label="Loading strip" />}
           {strip.error && <span className="error-text">{strip.error.message}</span>}

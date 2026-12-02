@@ -1,7 +1,7 @@
 import React, { useState } from 'react';
 import { api } from '../api.js';
 import {
-  EmptyState, Field, Icon, LayerTag, Loading, Modal, StatusBadge, useApi, useToast,
+  EmptyState, Field, Icon, LayerTag, Loading, Modal, SiteBanner, StatusBadge, useApi, useToast,
 } from '../ui.jsx';
 import { fmtChainage, fmtKm, fromNow } from '../format.js';
 
@@ -37,9 +37,22 @@ export default function Register({ ctx }) {
   const rfis = list.data?.rfis ?? [];
   const canRaise = ctx.user.role === 'contractor';
   const overdueCount = rfis.filter((rfi) => rfi.waitingHours !== null && rfi.waitingHours > 48).length;
+  const atRiskCount = rfis.filter((rfi) => rfi.atRisk).length;
 
   return (
     <div className="stack">
+      <SiteBanner
+        photo="/img/paving-night.jpg"
+        kicker={`${ctx.pkg?.code ?? 'Package'} · ${ctx.pkg?.name ?? ''}`}
+        title="Every inspection request, tracked to the metre"
+        meta="layer order enforced · partial approvals split · progress from approvals only"
+        stats={[
+          { label: 'requests', value: rfis.length },
+          { label: 'waiting > 48 h', value: overdueCount },
+          { label: 'at risk', value: atRiskCount },
+        ]}
+      />
+
       <div className="row" style={{ gap: 10 }}>
         <div className="segmented">
           {FILTERS.map((item) => (

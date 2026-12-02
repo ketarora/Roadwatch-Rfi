@@ -158,7 +158,7 @@ function Shell() {
           </div>
         </header>
 
-        <main className="page">
+        <main className="page" key={view}>
           {view === 'register' && <Register ctx={ctx} />}
           {view === 'strip' && <Strip ctx={ctx} />}
           {view === 'dashboard' && <Dashboard ctx={ctx} />}

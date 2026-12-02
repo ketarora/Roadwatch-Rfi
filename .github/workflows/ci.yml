@@ -1,0 +1,50 @@
+name: ci
+
+on:
+  push:
+    branches: [main, master]
+  pull_request:
+  workflow_dispatch:
+
+jobs:
+  verify:
+    name: node ${{ matrix.node }} on ${{ matrix.os }}
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+        node: ['22.x', '24.x']
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: ${{ matrix.node }}
+          cache: npm
+
+      - name: Install
+        run: npm ci
+
+      # 28 tests: chainage algebra, the state machine, revocation (variant B),
+      # the domain invariants and the HTTP envelope against a real server.
+      - name: Test
+        run: npm test
+
+      - name: Build the UI
+        run: npm run build
+
+      # A one-command start is a promise; prove it boots and answers.
+      - name: Smoke test the running server
+        shell: bash
+        run: |
+          node server/index.js &
+          SERVER_PID=$!
+          for i in $(seq 1 40); do
+            if curl -sf http://127.0.0.1:3000/api/health > /dev/null; then break; fi
+            sleep 0.5
+          done
+          curl -sf http://127.0.0.1:3000/api/health | tee /dev/stderr | grep -q '"ok":true'
+          curl -sf http://127.0.0.1:3000/ -o /dev/null -w '%{http_code}\n' | grep -q 200
+          kill $SERVER_PID

@@ -169,6 +169,56 @@ test('http contract', async (t) => {
     assert.ok(body.error.length > 0);
   });
 
+  await t.test('a contractor uploads a site photo and only its audience can fetch it', async () => {
+    const contractor = await login('contractor1@bharatinfra.example');
+    const list = await (await authGet('/api/rfis', contractor.cookie)).json();
+    const target = list.rfis.find((rfi) => ['draft', 'submitted'].includes(rfi.status));
+    assert.ok(target, 'the demo contractor has a live RFI to photograph');
+
+    const png = Buffer.from('89504e470d0a1a0a0000000d49484452000000010000000108060000001f15c489', 'hex');
+    const upload = await fetch(`${BASE}/api/rfis/${target.id}/evidence`, {
+      method: 'POST',
+      headers: {
+        'content-type': 'image/png',
+        'x-filename': encodeURIComponent('gsb-check.png'),
+        origin: BASE,
+        cookie: contractor.cookie,
+      },
+      body: png,
+    });
+    assert.equal(upload.status, 201);
+    const uploaded = await upload.json();
+    assert.equal(uploaded.evidence.mime, 'image/png');
+    assert.ok(uploaded.rfi.evidence.some((photo) => photo.id === uploaded.evidence.id));
+
+    const photo = await authGet(`/api/evidence/${uploaded.evidence.id}`, contractor.cookie);
+    assert.equal(photo.status, 200);
+    assert.equal(photo.headers.get('content-type'), 'image/png');
+    assert.match(photo.headers.get('cache-control'), /private/);
+    assert.equal((await photo.arrayBuffer()).byteLength, png.length);
+
+    assert.equal((await fetch(`${BASE}/api/evidence/${uploaded.evidence.id}`)).status, 401);
+
+    const outsider = await login('engineer2@rodic.in');
+    const foreign = await authGet(`/api/evidence/${uploaded.evidence.id}`, outsider.cookie);
+    assert.equal(foreign.status, 403, 'an engineer on another package cannot open the photo');
+    assert.equal((await foreign.json()).code, 'FORBIDDEN');
+  });
+
+  await t.test('an upload that is not really an image is refused, not stored', async () => {
+    const contractor = await login('contractor1@bharatinfra.example');
+    const list = await (await authGet('/api/rfis', contractor.cookie)).json();
+    const target = list.rfis.find((rfi) => ['draft', 'submitted'].includes(rfi.status));
+
+    const response = await fetch(`${BASE}/api/rfis/${target.id}/evidence`, {
+      method: 'POST',
+      headers: { 'content-type': 'image/png', 'x-filename': 'fake.png', origin: BASE, cookie: contractor.cookie },
+      body: Buffer.from('<html>definitely not a photo</html>'),
+    });
+    assert.equal(response.status, 415);
+    assert.equal((await response.json()).code, 'EVIDENCE_TYPE');
+  });
+
   await t.test('the SPA fallback serves the built app, unknown API paths stay JSON', async () => {
     const page = await fetch(`${BASE}/strip`);
     assert.equal(page.status, 200);

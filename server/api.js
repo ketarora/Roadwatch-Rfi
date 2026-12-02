@@ -13,6 +13,7 @@ import {
   dashboard, listRfis, packageProgress, rfiDetail, stripView,
 } from './lib/reporting.js';
 import { parseChainage } from './lib/chainage.js';
+import { addEvidence, evidenceFile, removeEvidence } from './lib/evidence.js';
 
 const COOKIE = 'sid';
 
@@ -276,6 +277,34 @@ export function createApi(store, { demoMode = true } = {}) {
       flagged: result.flagged,
     });
   }));
+  /* --------------------------------------------------------------- evidence */
+
+  // The photo arrives as raw bytes with its real content type, so there is no
+  // base64 padding to inflate it and no JSON limit to raise for every route.
+  api.post('/rfis/:id/evidence', express.raw({ type: 'image/*', limit: '3mb' }), handshake(async (req, res) => {
+    const mime = String(req.headers['content-type'] ?? '').split(';')[0].trim().toLowerCase();
+    let filename = 'site-photo.jpg';
+    try {
+      filename = decodeURIComponent(String(req.headers['x-filename'] ?? ''));
+    } catch { /* keep the fallback */ }
+    const evidence = addEvidence(store, req.user, idParam(req), { filename, mime, data: req.body });
+    res.status(201).json({ evidence, rfi: rfiDetail(store, evidence.rfi_id) });
+  }));
+
+  api.get('/evidence/:id', handshake(async (req, res) => {
+    const row = evidenceFile(store, req.user, idParam(req));
+    res.set('Content-Type', row.mime);
+    res.set('Content-Length', String(row.bytes));
+    res.set('Cache-Control', 'private, max-age=300');
+    res.set('Content-Disposition', `inline; filename="${row.filename.replace(/"/g, '')}"`);
+    res.end(Buffer.from(row.data));
+  }));
+
+  api.delete('/evidence/:id', handshake(async (req, res) => {
+    removeEvidence(store, req.user, idParam(req));
+    res.status(204).end();
+  }));
+
   /* -------------------------------------------------------------- reporting */
 
   const packageIdQuery = (req) => {
@@ -428,6 +457,17 @@ export function createApi(store, { demoMode = true } = {}) {
     const pkg = getPackageRow(store, id);
     res.status(201).json({ package: pkg });
   }));
+
+  // An oversized upload must read as a size problem, not a 500.
+  api.use((error, req, res, next) => {
+    if (error?.type === 'entity.too.large') {
+      return res.status(413).json({
+        error: 'That photo is over the 2.5 MB limit. Take it again at a smaller size.',
+        code: 'EVIDENCE_TOO_LARGE',
+      });
+    }
+    return next(error);
+  });
 
   return api;
 }

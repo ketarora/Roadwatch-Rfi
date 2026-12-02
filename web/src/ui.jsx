@@ -57,6 +57,7 @@ const ICONS = {
   layers: 'M12 3l9 5-9 5-9-5 9-5zM3 13l9 5 9-5',
   chevron: 'M9 6l6 6-6 6',
   flag: 'M6 21V4h12l-2 4 2 4H6',
+  camera: 'M4 8h3l2-3h6l2 3h3a1 1 0 011 1v10a1 1 0 01-1 1H4a1 1 0 01-1-1V9a1 1 0 011-1zM12 17a4 4 0 100-8 4 4 0 000 8z',
   sun: 'M12 17a5 5 0 100-10 5 5 0 000 10zM12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4',
   moon: 'M20.5 14.6A8.5 8.5 0 019.4 3.5a8.5 8.5 0 1011.1 11.1z',
   file: 'M14 3H7a1 1 0 00-1 1v16a1 1 0 001 1h10a1 1 0 001-1V8l-5-5zM14 3v5h5',
@@ -216,7 +217,10 @@ export function ToastProvider({ children }) {
   );
 }
 
-export const useToast = () => useContext(ToastContext) ?? { push: () => {} };
+/** Returns the toast function itself: call it as `toast('Saved', 'ok')`.
+ *  It used to return `{ push }`, which every screen then called as a function —
+ *  a throw *after* a successful request that skipped the caller's refresh. */
+export const useToast = () => useContext(ToastContext)?.push ?? (() => {});
 
 /* --------------------------------------------------------------- data hook */
 

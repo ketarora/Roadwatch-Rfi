@@ -117,6 +117,12 @@ export default function RfiDetail({ rfiId, ctx, onClose, onChanged }) {
                 </dl>
               </div>
 
+              <EvidenceSection
+                rfi={rfi}
+                user={user}
+                onChanged={() => { setTick((value) => value + 1); onChanged(); }}
+              />
+
               {error && (
                 <div className="banner danger" style={{ flexDirection: 'column', gap: 4 }}>
                   <strong>{error.code === 'CONCURRENT_UPDATE' ? 'Someone else got there first' : 'That did not go through'}</strong>
@@ -183,6 +189,154 @@ export default function RfiDetail({ rfiId, ctx, onClose, onChanged }) {
         </div>
       </aside>
     </>
+  );
+}
+
+const EVIDENCE_LOCKED = ['approved', 'partly_approved', 'revoked'];
+const MAX_PHOTOS = 8;
+
+function EvidenceSection({ rfi, user, onChanged }) {
+  const toast = useToast();
+  return <EvidenceBody rfi={rfi} user={user} onChanged={onChanged} toast={toast} />;
+}
+
+function EvidenceBody({ rfi, user, onChanged, toast }) {
+  const photos = rfi.evidence ?? [];
+  const fileInput = React.useRef(null);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState(null);
+  const [dragging, setDragging] = useState(false);
+  const [viewing, setViewing] = useState(null);
+
+  const locked = EVIDENCE_LOCKED.includes(rfi.status);
+  const canAdd = !locked && photos.length < MAX_PHOTOS;
+  const canRemove = (photo) => rfi.status === 'draft' && (photo.uploaded_by === user.id || user.role === 'admin');
+
+  const send = async (files) => {
+    if (!files.length) return;
+    setBusy(true);
+    setError(null);
+    try {
+      for (const file of files) await api.uploadEvidence(rfi.id, file);
+      toast(files.length > 1 ? `${files.length} photos attached` : 'Site photo attached', 'ok');
+      onChanged();
+    } catch (requestError) {
+      setError(requestError);
+    } finally {
+      setBusy(false);
+      if (fileInput.current) fileInput.current.value = '';
+    }
+  };
+
+  const remove = async (photo) => {
+    setBusy(true);
+    setError(null);
+    try {
+      await api.deleteEvidence(photo.id);
+      toast('Photo removed from the draft', 'ok');
+      onChanged();
+    } catch (requestError) {
+      setError(requestError);
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const drop = (event) => {
+    event.preventDefault();
+    setDragging(false);
+    if (!canAdd) return;
+    send([...event.dataTransfer.files].filter((file) => file.type.startsWith('image/')));
+  };
+
+  return (
+    <div>
+      <div className="row" style={{ marginBottom: 8 }}>
+        <div className="section-title" style={{ margin: 0 }}>Site evidence</div>
+        <span className="tiny muted">{photos.length} of {MAX_PHOTOS}</span>
+        <div className="spacer" />
+        {canAdd && (
+          <button className="btn btn-sm" disabled={busy} onClick={() => fileInput.current?.click()}>
+            <Icon name="camera" size={13} /> {busy ? 'Uploading…' : 'Add photo'}
+          </button>
+        )}
+      </div>
+
+      <input
+        ref={fileInput}
+        type="file"
+        accept="image/jpeg,image/png,image/webp"
+        multiple
+        hidden
+        onChange={(event) => send([...event.target.files])}
+      />
+
+      <div
+        className={`evidence-grid ${dragging ? 'is-dragging' : ''}`}
+        onDragOver={(event) => { if (canAdd) { event.preventDefault(); setDragging(true); } }}
+        onDragLeave={() => setDragging(false)}
+        onDrop={drop}
+      >
+        {photos.map((photo) => (
+          <figure className="evidence" key={photo.id}>
+            <button
+              type="button"
+              className="evidence-thumb"
+              onClick={() => setViewing(photo)}
+              aria-label={`View ${photo.filename}`}
+            >
+              <img src={`/api/evidence/${photo.id}`} alt={photo.filename} loading="lazy" />
+            </button>
+            <figcaption>
+              <span className="truncate">{photo.filename}</span>
+              <span className="tiny muted">{Math.max(1, Math.round(photo.bytes / 1024))} KB · {photo.uploaded_by_name}</span>
+            </figcaption>
+            {canRemove(photo) && (
+              <button
+                type="button"
+                className="evidence-remove"
+                onClick={() => remove(photo)}
+                disabled={busy}
+                aria-label={`Remove ${photo.filename}`}
+              >
+                ×
+              </button>
+            )}
+          </figure>
+        ))}
+
+        {canAdd && photos.length === 0 && (
+          <button type="button" className="evidence-drop" onClick={() => fileInput.current?.click()}>
+            <Icon name="camera" size={20} />
+            <b>Drop site photos here</b>
+            <span className="tiny muted">JPEG, PNG or WebP · up to 2.5 MB each</span>
+          </button>
+        )}
+      </div>
+
+      {locked && (
+        <div className="notice" style={{ marginTop: 8 }}>
+          <Icon name="layers" size={12} /> Evidence is locked once an approval is recorded.
+        </div>
+      )}
+      {!locked && photos.length > 0 && (
+        <div className="notice" style={{ marginTop: 8 }}>
+          <Icon name="camera" size={12} /> Photos are kept with the RFI and shown to the engineer.
+        </div>
+      )}
+      {error && <div className="banner danger" style={{ marginTop: 10 }}>{error.message}</div>}
+
+      {viewing && (
+        <div className="evidence-lightbox" role="dialog" aria-modal="true" aria-label={viewing.filename} onClick={() => setViewing(null)}>
+          <img src={`/api/evidence/${viewing.id}`} alt={viewing.filename} onClick={(event) => event.stopPropagation()} />
+          <div className="evidence-lightbox-bar" onClick={(event) => event.stopPropagation()}>
+            <span className="mono tiny">{viewing.filename}</span>
+            <span className="tiny muted">{viewing.uploaded_by_name} · {fmtDateTime(viewing.created_at)}</span>
+            <button className="btn btn-sm btn-ghost" onClick={() => setViewing(null)}>Close</button>
+          </div>
+        </div>
+      )}
+    </div>
   );
 }
 

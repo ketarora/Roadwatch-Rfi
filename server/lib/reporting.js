@@ -92,6 +92,10 @@ export function rfiDetail(store, rfiId) {
     segments: segmentsOf(store, rfi.id).map((s) => ({
       ...s, range: fmtRange(s.from_m, s.to_m), lengthKm: (s.to_m - s.from_m) / 1000,
     })),
+    evidence: store.all(
+      `SELECT e.id, e.filename, e.mime, e.bytes, e.created_at, e.uploaded_by, u.name AS uploaded_by_name
+       FROM rfi_evidence e JOIN users u ON u.id = e.uploaded_by
+       WHERE e.rfi_id = ? ORDER BY e.created_at, e.filename`, rfi.id),
     history: store.all(
       'SELECT * FROM audit_log WHERE entity = ? AND entity_id = ? ORDER BY id', 'rfi', rfi.id),
     revisions: store.all(

@@ -21,6 +21,20 @@ async function request(path, { method = 'GET', body } = {}) {
   return payload;
 }
 
+async function upload(path, file) {
+  const response = await fetch(`/api${path}`, {
+    method: 'POST',
+    credentials: 'same-origin',
+    headers: { 'content-type': file.type, 'x-filename': encodeURIComponent(file.name) },
+    body: file,
+  });
+  const text = await response.text();
+  let payload = null;
+  try { payload = text ? JSON.parse(text) : null; } catch { payload = { error: text }; }
+  if (!response.ok) throw new ApiError(response.status, payload);
+  return payload;
+}
+
 const qs = (params) => {
   const search = new URLSearchParams();
   for (const [key, value] of Object.entries(params ?? {})) {
@@ -46,6 +60,8 @@ export const api = {
   decide: (id, body) => request(`/rfis/${id}/decide`, { method: 'POST', body }),
   resubmit: (id, body) => request(`/rfis/${id}/resubmit`, { method: 'POST', body }),
   revoke: (id, body) => request(`/rfis/${id}/revoke`, { method: 'POST', body }),
+  uploadEvidence: (id, file) => upload(`/rfis/${id}/evidence`, file),
+  deleteEvidence: (id) => request(`/evidence/${id}`, { method: 'DELETE' }),
   progress: (packageId) => request(`/progress${qs({ packageId })}`),
   strip: (packageId) => request(`/strip${qs({ packageId })}`),
   dashboard: (packageId) => request(`/dashboard${qs({ packageId })}`),

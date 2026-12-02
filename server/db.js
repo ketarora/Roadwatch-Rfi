@@ -92,6 +92,20 @@ CREATE TABLE IF NOT EXISTS rfi_segments (
 CREATE INDEX IF NOT EXISTS segments_rfi ON rfi_segments(rfi_id);
 CREATE INDEX IF NOT EXISTS segments_range ON rfi_segments(from_m, to_m);
 
+-- Site photographs attached to an RFI. Bytes live in the row so a clone or a
+-- backup is one file, and there are no orphaned uploads to clean up.
+CREATE TABLE IF NOT EXISTS rfi_evidence (
+  id          TEXT PRIMARY KEY,
+  rfi_id      TEXT NOT NULL REFERENCES rfis(id) ON DELETE CASCADE,
+  filename    TEXT NOT NULL,
+  mime        TEXT NOT NULL CHECK (mime IN ('image/jpeg','image/png','image/webp')),
+  bytes       INTEGER NOT NULL,
+  data        BLOB NOT NULL,
+  uploaded_by TEXT NOT NULL REFERENCES users(id),
+  created_at  TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS evidence_rfi ON rfi_evidence(rfi_id);
+
 CREATE TABLE IF NOT EXISTS plan_entries (
   id         TEXT PRIMARY KEY,
   package_id TEXT NOT NULL REFERENCES packages(id) ON DELETE CASCADE,
@@ -146,7 +160,7 @@ export function openDb(file = DEFAULT_DB_PATH) {
 
 /** Drop every table and re-apply the schema (used by `npm run seed`). */
 const TABLES_IN_DROP_ORDER = [
-  'rfi_segments', 'plan_entries', 'audit_log', 'rfis', 'user_packages', 'sessions', 'layers', 'packages', 'users',
+  'rfi_evidence', 'rfi_segments', 'plan_entries', 'audit_log', 'rfis', 'user_packages', 'sessions', 'layers', 'packages', 'users',
 ];
 
 export function resetSchema(store) {

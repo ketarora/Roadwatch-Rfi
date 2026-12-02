@@ -113,6 +113,9 @@ rfis(id, code, package_id, layer_id, contractor_id, engineer_id,
 rfi_segments(id, rfi_id, seq_index, from_m, to_m, status,
              decided_at, engineer_id, reason, revoked_at, revoked_reason)
 
+rfi_evidence(id, rfi_id, filename, mime, bytes, data, uploaded_by, created_at)
+                                                       -- site photos; bytes in-row, validated by signature
+
 plan_entries(id, package_id, layer_id, month, km)      -- monthly plan, unique per layer+month
 audit_log(id, at, actor_id, actor_name, actor_role, entity, entity_id,
           action, field, old_value, new_value, detail) -- append-only (DB triggers)
@@ -165,6 +168,11 @@ progress exact, and lets the strip view be a direct projection of the table.
 13. **Package scope on writes** — a contractor may only raise or edit RFIs inside packages they are assigned
     to (`403 FORBIDDEN_PACKAGE`), not merely on RFIs they own. Otherwise a known package id would be enough to
     occupy another contractor's chainage.
+14. **Site evidence** — photos attach to an RFI as JPEG/PNG/WebP up to 2.5 MB, eight per RFI. The declared
+    MIME type is checked against the file's first bytes, so a renamed file is refused (`415 EVIDENCE_TYPE`).
+    Evidence **locks once an approval exists** (`409 EVIDENCE_LOCKED`): if a photo later contradicts approved
+    work the answer is a revocation, not a quiet upload. Photos are readable only by people who can see the
+    RFI, removals are possible only on a draft and only by the uploader, and both actions are audited.
 
 ---
 
@@ -182,8 +190,11 @@ progress exact, and lets the strip view be a direct projection of the table.
 * **One process.** SQLite in WAL mode with immediate transactions is correct for one server process (the
   assignment's "two copies of the server" concern belongs to Assignment 2). The version guard is still the
   hard concurrency rule and works across processes.
-* **Notifications, curing times (variant A), minimum RFI length (variant D) and photos** are not implemented;
-  the domain accepts photo/attachment metadata as a future extension but stores none.
+* **Evidence is photos only.** JPEG, PNG and WebP, 2.5 MB each, eight per RFI — enough for a site record
+  without turning SQLite into a media store. Documents, PDFs and video are out of scope, as is any image
+  processing: no resizing, no EXIF stripping, no thumbnails, so the bytes stored are the bytes served.
+* **Evidence is visible to the RFI's audience, not the whole project.** Contractors see their own photos,
+  engineers see their packages, managers and admins see everything — the same scope as the RFI read model.
 * **Plan** is km per layer per month; cumulative planned km is interpolated linearly inside a month, which is
   how "days behind" is computed.
 
@@ -195,10 +206,10 @@ progress exact, and lets the strip view be a direct projection of the table.
 npm test
 ```
 
-**28 tests, no test framework** — `node:test` with in-memory SQLite for the rules, plus a throwaway server
+**35 tests, no test framework** — `node:test` with in-memory SQLite for the rules, plus a throwaway server
 process on a real port for the HTTP envelope.
 
-### Domain suite — `chainage.test.js`, `workflow.test.js`, `invariants.test.js` (19 tests)
+### Domain suite — `chainage.test.js`, `workflow.test.js`, `invariants.test.js`, `evidence.test.js` (24 tests)
 
 * **Chainage algebra** — parsing `12+300`, formatting, union with overlaps, `subtract` naming exactly the
   holes, three-hole subtraction, full cover, over-lapping covers counted once.
@@ -221,7 +232,7 @@ process on a real port for the HTTP envelope.
 * **At-risk clears** — re-approving the base flips `at_risk` back to 0, writes `at_risk_cleared`, and the
   stretch is still counted once.
 
-### HTTP contract suite — `api.test.js` (9 tests)
+### HTTP contract suite — `api.test.js` (11 tests)
 
 Spawns the real `server/index.js` on a random port with a temporary database and talks to it over `fetch`,
 because "the UI hides the button" is not a security control:
@@ -287,6 +298,9 @@ origin are refused; login is throttled after 6 failures.
 | POST | `/rfis/:id/decide` | engineer | approved / partial / rejected (+ `version`) |
 | POST | `/rfis/:id/resubmit` | owner | open revision `R(n+1)` |
 | POST | `/rfis/:id/revoke` | engineer | variant B revocation + at-risk flagging |
+| POST | `/rfis/:id/evidence` | scoped | attach a site photo (raw bytes, `x-filename`, max 2.5 MB) |
+| GET | `/evidence/:id` | scoped | the photo itself (`private` caching, 401 when signed out) |
+| DELETE | `/evidence/:id` | uploader/admin | remove a photo from a draft |
 | GET | `/progress`, `/strip`, `/dashboard` | scoped | read models |
 | GET/PUT | `/plan` | manager/admin (PUT) | monthly plan for a package |
 | GET | `/admin/audit` | admin/manager | append-only audit trail |

@@ -9,6 +9,7 @@
  * 40 days and an inspection waiting more than 48 hours.
  */
 import fs from 'node:fs';
+import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { makeStore, newId, openDb, recordAudit, resetSchema } from './db.js';
 import { makeUser } from './lib/auth.js';
@@ -225,6 +226,26 @@ export function seedDatabase(store) {
     approved: [[0, 1000]] });
   rfi({ layer: L('BC'), seq: 2, fromM: 1000, toM: 1300,
     description: 'BC 40 mm wearing course, 1+000 to 1+300.', submittedAt: hoursAgo(6) });
+
+  // One seeded site photo, so a fresh clone opens with evidence already on a
+  // live RFI instead of an empty panel nobody can judge.
+  const photoPath = path.resolve('web/public/img/paving-night.jpg');
+  const bc2 = store.get('SELECT id, contractor_id FROM rfis WHERE code = ?', 'PKG-1/BC/0002');
+  if (bc2 && fs.existsSync(photoPath)) {
+    const bytes = fs.readFileSync(photoPath);
+    const uploader = store.get('SELECT id, name, role FROM users WHERE id = ?', bc2.contractor_id);
+    const at = hoursAgo(5.5);
+    store.run(
+      `INSERT INTO rfi_evidence (id, rfi_id, filename, mime, bytes, data, uploaded_by, created_at)
+       VALUES (?, ?, ?, 'image/jpeg', ?, ?, ?, ?)`,
+      newId(), bc2.id, 'bc-wearing-course-night.jpg', bytes.length, bytes, uploader.id, at,
+    );
+    recordAudit(store, {
+      at, actor: { id: uploader.id, name: uploader.name, role: uploader.role },
+      entity: 'rfi', entityId: bc2.id, action: 'evidence_added',
+      detail: `bc-wearing-course-night.jpg · ${Math.round(bytes.length / 1024)} KB`,
+    });
+  }
 
   // Variant B end to end: a failed lab test revokes DBM on 0+500–1+000, which
   // drops DBM progress and flags the BC above it as at risk.

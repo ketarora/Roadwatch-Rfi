@@ -1,9 +1,9 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import { api } from '../api.js';
 import {
   ChainageBar, Field, Icon, LayerTag, Loading, StatusBadge, useApi, useToast,
 } from '../ui.jsx';
-import { fmtDateTime, fmtKm } from '../format.js';
+import { fmtChainage, fmtDateTime, fmtKm, parseChainage } from '../format.js';
 
 const DOT_TONE = {
   status_change: 'blue',
@@ -12,6 +12,7 @@ const DOT_TONE = {
   approval_revoked: 'red',
   flagged_at_risk: 'amber',
   rejection: 'red',
+  at_risk_cleared: 'green',
 };
 
 export default function RfiDetail({ rfiId, ctx, onClose, onChanged }) {
@@ -20,13 +21,21 @@ export default function RfiDetail({ rfiId, ctx, onClose, onChanged }) {
   const [mode, setMode] = useState(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState(null);
+  const [lightboxOpen, setLightboxOpen] = useState(false);
   const detail = useApi(() => api.rfi(rfiId), [rfiId, tick]);
 
   useEffect(() => {
-    const onKey = (event) => { if (event.key === 'Escape') onClose(); };
+    setMode(null);
+    setError(null);
+  }, [rfiId]);
+
+  useEffect(() => {
+    const onKey = (event) => {
+      if (event.key === 'Escape' && !lightboxOpen) onClose();
+    };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [onClose]);
+  }, [onClose, lightboxOpen]);
 
   const rfi = detail.data?.rfi;
   const user = ctx.user;
@@ -75,6 +84,8 @@ export default function RfiDetail({ rfiId, ctx, onClose, onChanged }) {
 
           {rfi && (
             <>
+              <LifecycleStepper rfi={rfi} />
+
               {rfi.atRisk && (
                 <div className="banner">
                   <Icon name="alert" size={15} />
@@ -107,6 +118,12 @@ export default function RfiDetail({ rfiId, ctx, onClose, onChanged }) {
               <div>
                 <div className="section-title">Request</div>
                 <p style={{ fontSize: 13.5, color: 'var(--text)' }}>{rfi.description || 'No description given.'}</p>
+                {rfi.inspection_notes && (
+                  <div className="banner info" style={{ marginTop: 10 }}>
+                    <Icon name="check" size={14} />
+                    <div><b>Inspection notes:</b> {rfi.inspection_notes}</div>
+                  </div>
+                )}
                 <dl className="meta-grid" style={{ marginTop: 14 }}>
                   <div><dt>Layer</dt><dd><LayerTag layer={rfi.layer} /></dd></div>
                   <div><dt>Contractor</dt><dd>{rfi.contractor?.org}<div className="cell-sub">{rfi.contractor?.name}</div></dd></div>
@@ -120,6 +137,7 @@ export default function RfiDetail({ rfiId, ctx, onClose, onChanged }) {
               <EvidenceSection
                 rfi={rfi}
                 user={user}
+                onLightbox={setLightboxOpen}
                 onChanged={() => { setTick((value) => value + 1); onChanged(); }}
               />
 
@@ -132,7 +150,6 @@ export default function RfiDetail({ rfiId, ctx, onClose, onChanged }) {
 
               <ActionPanel
                 rfi={rfi}
-                user={user}
                 isOwner={isOwner}
                 isEngineer={isEngineer}
                 mode={mode}
@@ -149,7 +166,7 @@ export default function RfiDetail({ rfiId, ctx, onClose, onChanged }) {
                       <button
                         key={rev.id}
                         className="list-item"
-                        style={{ background: 'none', border: 'none', borderBottom: '1px solid rgba(255,255,255,0.05)', textAlign: 'left', cursor: rev.id === rfi.id ? 'default' : 'pointer', padding: '8px 0', width: '100%' }}
+                        style={{ background: 'none', border: 'none', borderBottom: '1px solid var(--line)', textAlign: 'left', cursor: rev.id === rfi.id ? 'default' : 'pointer', padding: '8px 0', width: '100%' }}
                         onClick={() => rev.id !== rfi.id && ctx.openRfi(rev.id)}
                       >
                         <span className="mono" style={{ fontSize: 12 }}>{rev.code}</span>
@@ -192,21 +209,66 @@ export default function RfiDetail({ rfiId, ctx, onClose, onChanged }) {
   );
 }
 
+function LifecycleStepper({ rfi }) {
+  const isRejected = rfi.status === 'rejected' || rfi.status === 'revoked';
+  const steps = [
+    { key: 'draft', label: 'Draft', at: rfi.created_at },
+    { key: 'submitted', label: 'Submitted', at: rfi.submitted_at },
+    { key: 'scheduled', label: 'Scheduled', at: rfi.scheduled_at },
+    { key: 'inspected', label: 'Inspected', at: rfi.inspected_at },
+    { key: 'decided', label: rfi.status === 'partly_approved' ? 'Split' : rfi.status === 'revoked' ? 'Revoked' : rfi.status === 'rejected' ? 'Rejected' : 'Approved', at: rfi.decided_at },
+  ];
+  const order = { draft: 0, submitted: 1, scheduled: 2, inspected: 3, approved: 4, partly_approved: 4, rejected: 4, revoked: 4 };
+  const activeIdx = order[rfi.status] ?? 0;
+
+  return (
+    <div className="stepper" aria-label="RFI workflow stage">
+      {steps.map((s, idx) => {
+        let cls = '';
+        if (idx < activeIdx || (idx === 4 && rfi.status === 'approved')) cls = 'done';
+        else if (idx === activeIdx) cls = isRejected ? 'rejected' : 'active';
+        return (
+          <div className={`step-node ${cls}`} key={s.key}>
+            <div className="step-bar" />
+            <div className="step-name">{s.label}</div>
+            <div className="step-time">{s.at ? s.at.slice(5, 10) : '—'}</div>
+          </div>
+        );
+      })}
+    </div>
+  );
+}
+
 const EVIDENCE_LOCKED = ['approved', 'partly_approved', 'revoked'];
 const MAX_PHOTOS = 8;
 
-function EvidenceSection({ rfi, user, onChanged }) {
+function EvidenceSection({ rfi, user, onChanged, onLightbox }) {
   const toast = useToast();
-  return <EvidenceBody rfi={rfi} user={user} onChanged={onChanged} toast={toast} />;
+  return <EvidenceBody rfi={rfi} user={user} onChanged={onChanged} onLightbox={onLightbox} toast={toast} />;
 }
 
-function EvidenceBody({ rfi, user, onChanged, toast }) {
+function EvidenceBody({ rfi, user, onChanged, onLightbox, toast }) {
   const photos = rfi.evidence ?? [];
   const fileInput = React.useRef(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState(null);
   const [dragging, setDragging] = useState(false);
   const [viewing, setViewing] = useState(null);
+
+  const openPhoto = (photo) => { setViewing(photo); onLightbox?.(true); };
+  const closePhoto = () => { setViewing(null); onLightbox?.(false); };
+
+  useEffect(() => {
+    if (!viewing) return undefined;
+    const onKey = (event) => {
+      if (event.key === 'Escape') {
+        event.stopPropagation();
+        closePhoto();
+      }
+    };
+    window.addEventListener('keydown', onKey, true);
+    return () => window.removeEventListener('keydown', onKey, true);
+  });
 
   const locked = EVIDENCE_LOCKED.includes(rfi.status);
   const canAdd = !locked && photos.length < MAX_PHOTOS;
@@ -282,7 +344,7 @@ function EvidenceBody({ rfi, user, onChanged, toast }) {
             <button
               type="button"
               className="evidence-thumb"
-              onClick={() => setViewing(photo)}
+              onClick={() => openPhoto(photo)}
               aria-label={`View ${photo.filename}`}
             >
               <img src={`/api/evidence/${photo.id}`} alt={photo.filename} loading="lazy" />
@@ -305,11 +367,16 @@ function EvidenceBody({ rfi, user, onChanged, toast }) {
           </figure>
         ))}
 
-        {canAdd && photos.length === 0 && (
-          <button type="button" className="evidence-drop" onClick={() => fileInput.current?.click()}>
-            <Icon name="camera" size={20} />
-            <b>Drop site photos here</b>
-            <span className="tiny muted">JPEG, PNG or WebP · up to 2.5 MB each</span>
+        {canAdd && (
+          <button
+            type="button"
+            className="evidence-drop"
+            style={photos.length > 0 ? { minHeight: 54, flexDirection: 'row', gap: 10 } : undefined}
+            onClick={() => fileInput.current?.click()}
+          >
+            <Icon name="camera" size={photos.length > 0 ? 15 : 20} />
+            <b>{photos.length > 0 ? 'Add another site photo' : 'Drop site photos here'}</b>
+            <span className="tiny muted">JPEG, PNG or WebP · up to 2.5 MB</span>
           </button>
         )}
       </div>
@@ -327,12 +394,12 @@ function EvidenceBody({ rfi, user, onChanged, toast }) {
       {error && <div className="banner danger" style={{ marginTop: 10 }}>{error.message}</div>}
 
       {viewing && (
-        <div className="evidence-lightbox" role="dialog" aria-modal="true" aria-label={viewing.filename} onClick={() => setViewing(null)}>
+        <div className="evidence-lightbox" role="dialog" aria-modal="true" aria-label={viewing.filename} onClick={closePhoto}>
           <img src={`/api/evidence/${viewing.id}`} alt={viewing.filename} onClick={(event) => event.stopPropagation()} />
           <div className="evidence-lightbox-bar" onClick={(event) => event.stopPropagation()}>
             <span className="mono tiny">{viewing.filename}</span>
             <span className="tiny muted">{viewing.uploaded_by_name} · {fmtDateTime(viewing.created_at)}</span>
-            <button className="btn btn-sm btn-ghost" onClick={() => setViewing(null)}>Close</button>
+            <button className="btn btn-sm btn-ghost" onClick={closePhoto}>Close</button>
           </div>
         </div>
       )}
@@ -340,7 +407,7 @@ function EvidenceBody({ rfi, user, onChanged, toast }) {
   );
 }
 
-function ActionPanel({ rfi, user, isOwner, isEngineer, mode, setMode, busy, run }) {
+function ActionPanel({ rfi, isOwner, isEngineer, mode, setMode, busy, run }) {
   const [from, setFrom] = useState('');
   const [to, setTo] = useState('');
   const [reason, setReason] = useState('');
@@ -348,17 +415,38 @@ function ActionPanel({ rfi, user, isOwner, isEngineer, mode, setMode, busy, run 
   const [description, setDescription] = useState(rfi.description ?? '');
 
   useEffect(() => {
-    setFrom(rfi.from_m ? `${Math.floor(rfi.from_m / 1000)}+${String(rfi.from_m % 1000).padStart(3, '0')}` : '');
-    setTo(rfi.to_m ? `${Math.floor(rfi.to_m / 1000)}+${String(rfi.to_m % 1000).padStart(3, '0')}` : '');
+    setFrom(fmtChainage(rfi.from_m));
+    setTo(fmtChainage(rfi.to_m));
     setReason('');
     setNotes('');
     setDescription(rfi.description ?? '');
-  }, [rfi.id, rfi.from_m, rfi.to_m, rfi.description]);
+  }, [rfi.id, rfi.from_m, rfi.to_m, rfi.description, mode]);
 
-  const midpoint = Math.round(((rfi.from_m + rfi.to_m) / 2) / 50) * 50;
-  const midLabel = `${Math.floor(midpoint / 1000)}+${String(midpoint % 1000).padStart(3, '0')}`;
+  const rawMid = Math.round(((rfi.from_m + rfi.to_m) / 2) / 10) * 10;
+  const midpoint = rawMid > rfi.from_m && rawMid < rfi.to_m ? rawMid : Math.floor((rfi.from_m + rfi.to_m) / 2);
+  const midLabel = fmtChainage(midpoint);
+  const canPresetSplit = (rfi.to_m - rfi.from_m) >= 20;
 
-  const post = (fn) => ({ preventDefault: (event) => event.preventDefault(), ...fn });
+  // Clean event handler wrapper (was returning an object literal before!).
+  const post = (fn) => (event) => {
+    event?.preventDefault?.();
+    fn();
+  };
+
+  // Interactive visual split preview for partial approval / revocation.
+  const splitPreview = useMemo(() => {
+    const fM = parseChainage(from);
+    const tM = parseChainage(to);
+    if (!Number.isFinite(fM) || !Number.isFinite(tM) || tM <= fM || fM < rfi.from_m || tM > rfi.to_m) {
+      return null;
+    }
+    const parts = [];
+    if (fM > rfi.from_m) parts.push({ fromM: rfi.from_m, toM: fM, status: 'rejected' });
+    parts.push({ fromM: fM, toM: tM, status: mode === 'revoke' ? 'revoked' : 'approved' });
+    if (tM < rfi.to_m) parts.push({ fromM: tM, toM: rfi.to_m, status: 'rejected' });
+    const rejectedLen = (rfi.to_m - rfi.from_m) - (tM - fM);
+    return { fM, tM, parts, selectedKm: (tM - fM) / 1000, remainderKm: rejectedLen / 1000 };
+  }, [from, to, rfi.from_m, rfi.to_m, mode]);
 
   if (!isOwner && !isEngineer) {
     return (
@@ -385,7 +473,7 @@ function ActionPanel({ rfi, user, isOwner, isEngineer, mode, setMode, busy, run 
               <button className="btn" disabled={busy} onClick={() => setMode('edit')}>Edit draft</button>
             </>
           )}
-          {isOwner && ['rejected', 'partly_approved', 'approved'].includes(rfi.status) && (
+          {isOwner && ['rejected', 'partly_approved', 'approved', 'revoked'].includes(rfi.status) && !rfi.nextRevision && (
             <button className="btn btn-primary" disabled={busy} onClick={() => setMode('resubmit')}>
               Raise revision R{rfi.revision_no + 1}
             </button>
@@ -406,7 +494,7 @@ function ActionPanel({ rfi, user, isOwner, isEngineer, mode, setMode, busy, run 
           {isEngineer && rfi.status === 'inspected' && (
             <>
               <button className="btn btn-primary" disabled={busy} onClick={() => setMode('approve')}>Approve</button>
-              <button className="btn" disabled={busy} onClick={() => setMode('partial')}>Partly approve</button>
+              <button className="btn" disabled={busy} onClick={() => { setMode('partial'); }}>Partly approve</button>
               <button className="btn btn-danger" disabled={busy} onClick={() => setMode('reject')}>Reject</button>
             </>
           )}
@@ -425,7 +513,7 @@ function ActionPanel({ rfi, user, isOwner, isEngineer, mode, setMode, busy, run 
         <form className="stack" style={{ gap: 12 }} onSubmit={post(() => decide({ decision: 'approved' }))}>
           <div className="notice"><Icon name="check" size={13} /> Approves {rfi.range} and counts it as progress immediately.</div>
           <div className="action-row">
-            <button className="btn btn-primary" disabled={busy} onClick={post(() => decide({ decision: 'approved' }))}>Confirm approval</button>
+            <button className="btn btn-primary" type="submit" disabled={busy}>Confirm approval</button>
             <button className="btn btn-ghost" type="button" onClick={() => setMode(null)}>Cancel</button>
           </div>
         </form>
@@ -433,6 +521,49 @@ function ActionPanel({ rfi, user, isOwner, isEngineer, mode, setMode, busy, run 
 
       {mode === 'partial' && (
         <form className="stack" style={{ gap: 12 }} onSubmit={post(() => decide({ decision: 'partial', approvedFrom: from, approvedTo: to, reason }))}>
+          <div className="splitter-box">
+            <div className="row" style={{ justifyContent: 'space-between' }}>
+              <span className="tiny" style={{ fontWeight: 600 }}>Live Split Preview</span>
+              {canPresetSplit && (
+                <div className="pill-row">
+                  <button type="button" className="chip" style={{ fontSize: 10.5, padding: '2px 8px' }}
+                    onClick={() => { setFrom(fmtChainage(rfi.from_m)); setTo(midLabel); }}>
+                    First half ({fmtChainage(rfi.from_m)}–{midLabel})
+                  </button>
+                  <button type="button" className="chip" style={{ fontSize: 10.5, padding: '2px 8px' }}
+                    onClick={() => {
+                      const p60 = Math.round((rfi.from_m + (rfi.to_m - rfi.from_m) * 0.6) / 10) * 10;
+                      const targetTo = p60 > rfi.from_m && p60 < rfi.to_m ? p60 : midpoint;
+                      setFrom(fmtChainage(rfi.from_m));
+                      setTo(fmtChainage(targetTo));
+                    }}>
+                    60% pass
+                  </button>
+                </div>
+              )}
+            </div>
+            <ChainageBar fromM={rfi.from_m} toM={rfi.to_m} segments={splitPreview?.parts ?? rfi.segments} labels height={14} />
+            {canPresetSplit && (
+              <label className="field" style={{ gap: 4 }}>
+                <span className="tiny muted">Slide approval cut-off ({from} → {to})</span>
+                <input
+                  type="range"
+                  min={rfi.from_m + 10}
+                  max={rfi.to_m - 10}
+                  step={Math.max(10, Math.min(50, Math.floor((rfi.to_m - rfi.from_m) / 20)))}
+                  value={splitPreview?.tM ?? midpoint}
+                  onChange={(e) => { setFrom(fmtChainage(rfi.from_m)); setTo(fmtChainage(Number(e.target.value))); }}
+                  style={{ accentColor: 'var(--ok)', cursor: 'ew-resize' }}
+                />
+              </label>
+            )}
+            {splitPreview && (
+              <div className="row tiny mono" style={{ justifyContent: 'space-between' }}>
+                <span style={{ color: 'var(--ok)' }}>Approved: +{splitPreview.selectedKm.toFixed(3)} km</span>
+                <span style={{ color: 'var(--danger)' }}>Rejected → R{rfi.revision_no + 1} Draft: {splitPreview.remainderKm.toFixed(3)} km</span>
+              </div>
+            )}
+          </div>
           <div className="row" style={{ gap: 10, alignItems: 'flex-start' }}>
             <Field label="Approve from" style={{ flex: 1 }}>
               <input className="input mono" value={from} onChange={(event) => setFrom(event.target.value)} required />
@@ -441,16 +572,12 @@ function ActionPanel({ rfi, user, isOwner, isEngineer, mode, setMode, busy, run 
               <input className="input mono" value={to} onChange={(event) => setTo(event.target.value)} required />
             </Field>
           </div>
-          <div className="hint">
-            The approved part stays on this RFI. Everything else comes back as revision R{rfi.revision_no + 1} for the contractor.
-            Try approving {`${Math.floor(rfi.from_m / 1000)}+${String(rfi.from_m % 1000).padStart(3, '0')}`} to {midLabel}.
-          </div>
           <Field label="Reason for the rejected part">
             <input className="input" value={reason} onChange={(event) => setReason(event.target.value)} required
-              placeholder="Surface irregular between 10+350 and 10+500" />
+              placeholder="Surface irregular between 10+300 and 10+500" />
           </Field>
           <div className="action-row">
-            <button className="btn btn-primary" disabled={busy} onClick={post(() => decide({ decision: 'partial', approvedFrom: from, approvedTo: to, reason }))}>
+            <button className="btn btn-primary" type="submit" disabled={busy}>
               Split and record
             </button>
             <button className="btn btn-ghost" type="button" onClick={() => setMode(null)}>Cancel</button>
@@ -465,7 +592,7 @@ function ActionPanel({ rfi, user, isOwner, isEngineer, mode, setMode, busy, run 
               placeholder="Compaction 96.8% against the specified 98% minimum" />
           </Field>
           <div className="action-row">
-            <button className="btn btn-danger" disabled={busy} onClick={post(() => decide({ decision: 'rejected', reason }))}>Reject RFI</button>
+            <button className="btn btn-danger" type="submit" disabled={busy}>Reject RFI</button>
             <button className="btn btn-ghost" type="button" onClick={() => setMode(null)}>Cancel</button>
           </div>
         </form>
@@ -478,7 +605,7 @@ function ActionPanel({ rfi, user, isOwner, isEngineer, mode, setMode, busy, run 
               placeholder="Levels within ±8 mm, field density 98.4% at 10+140." />
           </Field>
           <div className="action-row">
-            <button className="btn btn-primary" disabled={busy} onClick={post(() => run(() => api.inspect(rfi.id, { notes }), 'Inspection recorded'))}>
+            <button className="btn btn-primary" type="submit" disabled={busy}>
               Mark inspected
             </button>
             <button className="btn btn-ghost" type="button" onClick={() => setMode(null)}>Cancel</button>
@@ -500,7 +627,7 @@ function ActionPanel({ rfi, user, isOwner, isEngineer, mode, setMode, busy, run 
             <textarea className="textarea" value={description} onChange={(event) => setDescription(event.target.value)} />
           </Field>
           <div className="action-row">
-            <button className="btn btn-primary" disabled={busy} onClick={post(() => run(() => api.resubmit(rfi.id, { from, to, description }), 'Revision created'))}>
+            <button className="btn btn-primary" type="submit" disabled={busy}>
               Create revision R{rfi.revision_no + 1}
             </button>
             <button className="btn btn-ghost" type="button" onClick={() => setMode(null)}>Cancel</button>
@@ -522,7 +649,7 @@ function ActionPanel({ rfi, user, isOwner, isEngineer, mode, setMode, busy, run 
             <textarea className="textarea" value={description} onChange={(event) => setDescription(event.target.value)} />
           </Field>
           <div className="action-row">
-            <button className="btn btn-primary" disabled={busy} onClick={post(() => run(() => api.updateDraft(rfi.id, { from, to, description }), 'Draft updated'))}>
+            <button className="btn btn-primary" type="submit" disabled={busy}>
               Save draft
             </button>
             <button className="btn btn-ghost" type="button" onClick={() => setMode(null)}>Cancel</button>
@@ -534,7 +661,17 @@ function ActionPanel({ rfi, user, isOwner, isEngineer, mode, setMode, busy, run 
         <form className="stack" style={{ gap: 12 }} onSubmit={post(() => run(() => api.revoke(rfi.id, { from, to, reason }), 'Approval revoked, upper layers flagged'))}>
           <div className="banner">
             <Icon name="alert" size={15} />
-            <div>Variant B: a revoked approval stops counting towards progress and flags every upper-layer RFI on that stretch as at risk.</div>
+            <div>
+              Variant B: revoking stops this stretch counting towards progress
+              {splitPreview ? ` (−${splitPreview.selectedKm.toFixed(3)} km)` : ''} and flags every upper-layer RFI on that ground as at risk.
+            </div>
+          </div>
+          <div className="splitter-box">
+            <div className="row" style={{ justifyContent: 'space-between' }}>
+              <span className="tiny" style={{ fontWeight: 600 }}>Revocation Blast Radius</span>
+              {splitPreview && <span className="mono tiny" style={{ color: 'var(--danger)' }}>−{splitPreview.selectedKm.toFixed(3)} km progress</span>}
+            </div>
+            <ChainageBar fromM={rfi.from_m} toM={rfi.to_m} segments={splitPreview?.parts ?? rfi.segments} labels height={14} />
           </div>
           <div className="row" style={{ gap: 10, alignItems: 'flex-start' }}>
             <Field label="Revoke from" style={{ flex: 1 }}>
@@ -544,12 +681,12 @@ function ActionPanel({ rfi, user, isOwner, isEngineer, mode, setMode, busy, run 
               <input className="input mono" value={to} onChange={(event) => setTo(event.target.value)} required />
             </Field>
           </div>
-          <Field label="Lab test reference" hint="This reason is shown to the contractor and on every flagged RFI.">
+          <Field label="Lab test reference" hint="Shown to the contractor and on every flagged upper-layer RFI.">
             <input className="input" value={reason} onChange={(event) => setReason(event.target.value)} required
               placeholder="Lab test DBM-114 failed: density 96.1% against 98% required" />
           </Field>
           <div className="action-row">
-            <button className="btn btn-danger" disabled={busy} onClick={post(() => run(() => api.revoke(rfi.id, { from, to, reason }), 'Approval revoked, upper layers flagged'))}>
+            <button className="btn btn-danger" type="submit" disabled={busy}>
               Revoke this stretch
             </button>
             <button className="btn btn-ghost" type="button" onClick={() => setMode(null)}>Cancel</button>

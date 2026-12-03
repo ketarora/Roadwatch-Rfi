@@ -1,11 +1,12 @@
 import React, { createContext, useCallback, useContext, useEffect, useMemo, useState } from 'react';
 import { STATUS } from './format.js';
 
-/** A photographic project band: photo, one line of context, at most three numbers. */
-export function SiteBanner({ photo, kicker, title, meta, stats = [] }) {
+/** A photographic project band: adapts between night (dark) and golden daylight (light) shots. */
+export function SiteBanner({ photo, lightPhoto, theme = 'dark', kicker, title, meta, stats = [] }) {
+  const src = theme === 'light' && lightPhoto ? lightPhoto : photo;
   return (
     <section className="site-banner">
-      <img src={photo} alt="" aria-hidden="true" />
+      <img src={src} alt="" aria-hidden="true" />
       <div className="site-banner-body">
         <div>
           {kicker && <div className="eyebrow site-kicker">{kicker}</div>}
@@ -32,11 +33,11 @@ export function SiteBanner({ photo, kicker, title, meta, stats = [] }) {
 export function BrandMark({ size = 38 }) {
   return (
     <svg className="brand-mark" width={size} height={size} viewBox="0 0 40 40" fill="none" aria-hidden="true">
-      <rect x="1" y="1" width="38" height="38" rx="11" fill="#0f171f" stroke="rgba(255,255,255,0.12)" />
-      <path d="M13 33 L18 7" stroke="#f0b429" strokeWidth="2.2" strokeLinecap="round" />
-      <path d="M27 33 L22 7" stroke="#f0b429" strokeWidth="2.2" strokeLinecap="round" />
-      <path d="M20 30v-2.5M20 24.5V22M20 19v-2.5M20 13.5V11" stroke="#f0b429" strokeWidth="1.8" strokeLinecap="round" opacity="0.75" />
-      <path d="M6 33h28" stroke="rgba(255,255,255,0.4)" strokeWidth="1.4" strokeLinecap="round" />
+      <rect x="1" y="1" width="38" height="38" rx="11" fill="#0f171f" stroke="rgba(255,255,255,0.14)" />
+      <path d="M13 33 L18 7" stroke="#f5b82e" strokeWidth="2.2" strokeLinecap="round" />
+      <path d="M27 33 L22 7" stroke="#f5b82e" strokeWidth="2.2" strokeLinecap="round" />
+      <path d="M20 30v-2.5M20 24.5V22M20 19v-2.5M20 13.5V11" stroke="#f5b82e" strokeWidth="1.8" strokeLinecap="round" opacity="0.8" />
+      <path d="M6 33h28" stroke="rgba(255,255,255,0.45)" strokeWidth="1.4" strokeLinecap="round" />
     </svg>
   );
 }
@@ -55,6 +56,9 @@ const ICONS = {
   logout: 'M15 12H4m0 0l3.5-3.5M4 12l3.5 3.5M10 4h9a1 1 0 011 1v14a1 1 0 01-1 1h-9',
   search: 'M11 18a7 7 0 100-14 7 7 0 000 14zM20 20l-4-4',
   layers: 'M12 3l9 5-9 5-9-5 9-5zM3 13l9 5 9-5',
+  cube: 'M12 2l8.5 4.9v10.2L12 22l-8.5-4.9V6.9L12 2zM12 12l8.5-4.9M12 12v10M12 12L3.5 7.1',
+  download: 'M12 3v12m0 0l-4-4m4 4l4-4M4 17v2a2 2 0 002 2h12a2 2 0 002-2v-2',
+  calendar: 'M7 3v3M17 3v3M4 8h16M5 5h14a1 1 0 011 1v14a1 1 0 01-1 1H5a1 1 0 01-1-1V6a1 1 0 011-1z',
   chevron: 'M9 6l6 6-6 6',
   flag: 'M6 21V4h12l-2 4 2 4H6',
   camera: 'M4 8h3l2-3h6l2 3h3a1 1 0 011 1v10a1 1 0 01-1 1H4a1 1 0 01-1-1V9a1 1 0 011-1zM12 17a4 4 0 100-8 4 4 0 000 8z',
@@ -65,7 +69,7 @@ const ICONS = {
 
 export function Icon({ name, size = 16, className = '' }) {
   return (
-    <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7"
+    <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.75"
       strokeLinecap="round" strokeLinejoin="round" className={className} aria-hidden="true">
       <path d={ICONS[name] ?? ICONS.register} />
     </svg>
@@ -89,7 +93,7 @@ export function LayerTag({ layer }) {
 }
 
 /** Compact chainage bar for one RFI (or any segment list) inside a range. */
-export function ChainageBar({ fromM, toM, segments = [], height = 12, labels = false }) {
+export function ChainageBar({ fromM, toM, segments = [], height = 14, labels = false }) {
   const span = Math.max(1, toM - fromM);
   return (
     <div>
@@ -111,7 +115,7 @@ export function ChainageBar({ fromM, toM, segments = [], height = 12, labels = f
         })}
       </div>
       {labels && (
-        <div className="range-scale">
+        <div className="range-scale mono">
           <span>{`${Math.floor(fromM / 1000)}+${String(fromM % 1000).padStart(3, '0')}`}</span>
           <span>{`${Math.floor(toM / 1000)}+${String(toM % 1000).padStart(3, '0')}`}</span>
         </div>
@@ -154,7 +158,7 @@ export function ErrorState({ error, onRetry }) {
   );
 }
 
-export function Modal({ title, subtitle, onClose, children, footer, width = 520 }) {
+export function Modal({ title, subtitle, onClose, children, footer, width = 540 }) {
   useEffect(() => {
     const onKey = (event) => { if (event.key === 'Escape') onClose?.(); };
     window.addEventListener('keydown', onKey);
@@ -217,9 +221,6 @@ export function ToastProvider({ children }) {
   );
 }
 
-/** Returns the toast function itself: call it as `toast('Saved', 'ok')`.
- *  It used to return `{ push }`, which every screen then called as a function —
- *  a throw *after* a successful request that skipped the caller's refresh. */
 export const useToast = () => useContext(ToastContext)?.push ?? (() => {});
 
 /* --------------------------------------------------------------- data hook */

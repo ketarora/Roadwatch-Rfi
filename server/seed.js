@@ -227,23 +227,31 @@ export function seedDatabase(store) {
   rfi({ layer: L('BC'), seq: 2, fromM: 1000, toM: 1300,
     description: 'BC 40 mm wearing course, 1+000 to 1+300.', submittedAt: hoursAgo(6) });
 
-  // One seeded site photo, so a fresh clone opens with evidence already on a
-  // live RFI instead of an empty panel nobody can judge.
-  const photoPath = path.resolve('web/public/img/paving-night.jpg');
-  const bc2 = store.get('SELECT id, contractor_id FROM rfis WHERE code = ?', 'PKG-1/BC/0002');
-  if (bc2 && fs.existsSync(photoPath)) {
+  // Seeded site evidence across key RFIs so every stage (inspected, rejected,
+  // rework draft, revoked Variant B, submitted) opens with real photography.
+  const seedPhotos = [
+    { code: 'PKG-1/BC/0002', file: 'paving-night.jpg', label: 'bc-wearing-course-night.jpg', at: hoursAgo(5.5), by: 'contractor' },
+    { code: 'PKG-1/SUBGRADE/0003', file: 'subgrade-survey.jpg', label: 'subgrade-total-station-11400.jpg', at: daysAgo(0.35), by: 'engineer' },
+    { code: 'PKG-1/GSB/0005/R2', file: 'gsb-compaction.jpg', label: 'gsb-ndg-straightedge-11600.jpg', at: daysAgo(19), by: 'contractor' },
+    { code: 'PKG-1/WMM/0003', file: 'roller.jpg', label: 'wmm-roller-compaction-6200.jpg', at: daysAgo(31.5), by: 'contractor' },
+    { code: 'PKG-1/DBM/0001', file: 'core-testing.jpg', label: 'dbm-core-sample-dbm114.jpg', at: hoursAgo(3), by: 'engineer' },
+  ];
+  for (const item of seedPhotos) {
+    const photoPath = path.resolve('web/public/img', item.file);
+    const target = store.get('SELECT id, contractor_id, engineer_id FROM rfis WHERE code = ?', item.code);
+    if (!target || !fs.existsSync(photoPath)) continue;
     const bytes = fs.readFileSync(photoPath);
-    const uploader = store.get('SELECT id, name, role FROM users WHERE id = ?', bc2.contractor_id);
-    const at = hoursAgo(5.5);
+    const actorId = item.by === 'engineer' && target.engineer_id ? target.engineer_id : target.contractor_id;
+    const uploader = store.get('SELECT id, name, role FROM users WHERE id = ?', actorId);
     store.run(
       `INSERT INTO rfi_evidence (id, rfi_id, filename, mime, bytes, data, uploaded_by, created_at)
        VALUES (?, ?, ?, 'image/jpeg', ?, ?, ?, ?)`,
-      newId(), bc2.id, 'bc-wearing-course-night.jpg', bytes.length, bytes, uploader.id, at,
+      newId(), target.id, item.label, bytes.length, bytes, uploader.id, item.at,
     );
     recordAudit(store, {
-      at, actor: { id: uploader.id, name: uploader.name, role: uploader.role },
-      entity: 'rfi', entityId: bc2.id, action: 'evidence_added',
-      detail: `bc-wearing-course-night.jpg · ${Math.round(bytes.length / 1024)} KB`,
+      at: item.at, actor: { id: uploader.id, name: uploader.name, role: uploader.role },
+      entity: 'rfi', entityId: target.id, action: 'evidence_added',
+      detail: `${item.label} · ${Math.round(bytes.length / 1024)} KB`,
     });
   }
 

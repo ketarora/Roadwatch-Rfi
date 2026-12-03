@@ -53,6 +53,7 @@ if (fs.existsSync(path.join(dist, 'index.html'))) {
   app.use(express.static(dist, { index: false, maxAge: '1h' }));
   app.get('*', (req, res, next) => {
     if (req.path.startsWith('/api/')) return next();
+    res.set('Cache-Control', 'no-store, no-cache, must-revalidate');
     res.sendFile(path.join(dist, 'index.html'));
   });
 } else {
@@ -74,6 +75,17 @@ const server = app.listen(PORT, HOST, () => {
   const url = `http://localhost:${PORT}`;
   console.log(`RoadWatch listening on ${url}`);
   if (freshSeed) console.log(`Seeded demo data. Sign in with any demo account (password ${DEMO_PASSWORD}).`);
+});
+
+server.on('error', (error) => {
+  if (error?.code === 'EADDRINUSE') {
+    console.error(`\nPort ${PORT} is already in use on ${HOST}.`);
+    console.error(`- Free port ${PORT} (stop the older server holding it), or`);
+    console.error(`- Run on another port: $env:PORT=3100; npm run dev  (PowerShell)  or  PORT=3100 npm run dev  (bash)\n`);
+    store.close();
+    process.exit(1);
+  }
+  throw error;
 });
 
 const shutdown = () => {

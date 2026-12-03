@@ -1,3 +1,16 @@
+export const parseChainage = (value) => {
+  if (typeof value === 'number' && Number.isFinite(value)) return Math.round(value);
+  const text = String(value ?? '').trim();
+  const m = /^(\d{1,3})\s*\+\s*(\d{1,3})$/.exec(text);
+  if (m) {
+    const metres = Number(m[2]);
+    return metres < 1000 ? Number(m[1]) * 1000 + metres : NaN;
+  }
+  return /^\d+$/.test(text) ? Number(text) : NaN;
+};
+
+export const daysAgoDateStr = (days) => new Date(Date.now() - days * 864e5).toISOString().slice(0, 10);
+
 export const fmtChainage = (metres) => {
   if (metres === null || metres === undefined || Number.isNaN(Number(metres))) return '—';
   const value = Math.round(Number(metres));

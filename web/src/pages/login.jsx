@@ -2,23 +2,43 @@ import React, { useEffect, useState } from 'react';
 import { api } from '../api.js';
 import { BrandMark, Icon, useApi, useToast } from '../ui.jsx';
 import { ROLE_LABEL } from '../format.js';
+import HighwaySpecimen3D from '../components/highway-specimen-3d.jsx';
 
-const LAYERS = [
-  { code: 'BC', pct: 5, tone: '#8fa0b4' },
-  { code: 'DBM', pct: 12, tone: '#71808f' },
-  { code: 'WMM', pct: 30, tone: '#a9b7c5' },
-  { code: 'GSB', pct: 56, tone: '#d3ab5c' },
-  { code: 'SUB', pct: 56, tone: '#b98e52' },
-  { code: 'EMB', pct: 60, tone: '#8d6039' },
-];
+const ROLE_FOCUS = {
+  contractor: {
+    badge: 'Field Submission Desk',
+    headline: 'Raise chainage RFIs, attach site photos & resubmit R2 splits.',
+    points: ['Filter drafts & rejected revisions', 'Check blocked layers before dispatch', 'Upload compaction & survey photos'],
+  },
+  engineer: {
+    badge: 'Inspection & Approval Desk',
+    headline: 'Verify chainage compliance, split partials & guard lab quality.',
+    points: ['Queue overdue > 48 h inspections first', 'Split approved vs rejected stretches', 'Trigger Variant B revocations on lab fail'],
+  },
+  manager: {
+    badge: 'Corridor Executive View',
+    headline: 'Track Planned vs Actual S-curves & unblock layer bottlenecks.',
+    points: ['Monitor 10+500 GSB gap impact', 'Review weekly progress diagnostics', 'Download signed executive PDF briefs'],
+  },
+  admin: {
+    badge: 'Governance & Audit Desk',
+    headline: 'Control corridor layers, package bounds & tamper-evident logs.',
+    points: ['Enforce IRC layer order sequences', 'Provision contractor & PMC seats', 'Audit immutable SQLite change log'],
+  },
+};
 
-export default function Login({ onSignedIn }) {
+export default function Login({ theme = 'dark', onToggleTheme, onSignedIn }) {
   const toast = useToast();
   const accounts = useApi(() => api.demoAccounts(), []);
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
+  const [hoverEmail, setHoverEmail] = useState(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState(null);
+
+  const accountList = accounts.data?.accounts ?? [];
+  const activeAccount = accountList.find((a) => a.email === (hoverEmail || email)) ?? accountList[0] ?? null;
+  const activeFocus = ROLE_FOCUS[activeAccount?.role ?? 'engineer'] ?? ROLE_FOCUS.engineer;
 
   useEffect(() => {
     if (!email && accounts.data?.accounts?.length) {
@@ -58,79 +78,88 @@ export default function Login({ onSignedIn }) {
     }
   };
 
-  // Pointer parallax on the site photograph: a few pixels of depth, no library.
-  const onMove = (event) => {
-    const el = event.currentTarget;
-    const rect = el.getBoundingClientRect();
-    const mx = ((event.clientX - rect.left) / rect.width - 0.5) * 16;
-    const my = ((event.clientY - rect.top) / rect.height - 0.5) * 12;
-    el.style.setProperty('--mx', `${mx.toFixed(1)}px`);
-    el.style.setProperty('--my', `${my.toFixed(1)}px`);
-  };
+  const heroSrc = theme === 'light' ? '/img/daylight-corridor.jpg' : '/img/paving-night.jpg';
 
   return (
     <div className="login">
-      <section className="login-visual" onMouseMove={onMove}>
-        <img className="hero-photo" src="/img/paving-night.jpg" alt="" aria-hidden="true" />
+      <section className="login-visual">
+        <img className="hero-photo" src={heroSrc} alt="" aria-hidden="true" />
         <div className="hero-veil" />
 
-        <div className="hero-brand">
-          <BrandMark size={42} />
-          <div>
-            <div className="brand-name">RoadWatch</div>
-            <div className="brand-sub">RFI workflow · layer progress</div>
-          </div>
-        </div>
-
-        <div className="hero-body">
-          <div>
-            <span className="hero-chip"><i />NH-48 · PKG-1 · live</span>
-            <h1>Progress you can <em>defend</em>, stretch by stretch.</h1>
-            <p>
-              Contractors raise inspection requests along the chainage. Engineers approve, reject or split them.
-              Progress comes only from approved stretches — and the server refuses any layer asked for before
-              the one below it is signed off.
-            </p>
-          </div>
-
-          <div className="hero-stage" aria-hidden="true">
-            <div className="stage-glow" />
-            <div className="stack-3d">
-              {LAYERS.map((layer, index) => (
-                <div
-                  className="slab"
-                  key={layer.code}
-                  style={{
-                    transform: `translateZ(${index * 19}px)`,
-                    '--tone': layer.tone,
-                    animationDelay: `${0.05 * index}s`,
-                  }}
-                >
-                  <span
-                    className="slab-fill"
-                    style={{ width: `${layer.pct}%`, animationDelay: `${0.18 + 0.08 * index}s` }}
-                  />
-                  <span className="slab-code">{layer.code}</span>
-                </div>
-              ))}
+        <div className="hero-top">
+          <div className="hero-brand">
+            <BrandMark size={40} />
+            <div>
+              <div className="brand-name">RoadWatch</div>
+              <div className="brand-sub">Highway RFI &amp; Layer Control</div>
             </div>
           </div>
+          <span className="hero-tag">NH-48 · Khalapur–Khopoli · 20.0 km</span>
         </div>
 
-        <div className="hero-points">
-          <div className="login-point"><span className="check">✓</span><b>Layer order</b> enforced on chainage</div>
-          <div className="login-point"><span className="check">✓</span><b>Partial approvals</b> split into R2</div>
-          <div className="login-point"><span className="check">✓</span><b>One winner</b> when two decide at once</div>
+        <div className="hero-foot">
+          <div>
+            {activeAccount && (
+              <div className="hero-role-card">
+                <div className="hero-role-top">
+                  <span className="hero-role-pill">{ROLE_LABEL[activeAccount.role]} · {activeFocus.badge}</span>
+                  <span className="mono tiny" style={{ color: '#cbd5e1' }}>
+                    {hoverEmail ? 'Hover preview' : 'Active selection'}: {activeAccount.name}
+                  </span>
+                </div>
+                <div className="hero-role-head">{activeFocus.headline}</div>
+                <div className="hero-role-points">
+                  {activeFocus.points.map((pt) => (
+                    <span key={pt}>· {pt}</span>
+                  ))}
+                </div>
+              </div>
+            )}
+            <h1>Progress verified, metre by metre.</h1>
+            <p>
+              Layer order is enforced along the chainage on the server. Partial approvals split rejected
+              stretches into revisions automatically, and progress comes exclusively from approved work.
+            </p>
+            <div className="hero-metrics">
+              <div className="hero-metric">
+                <strong>6 layers</strong>
+                <span>Embankment → BC</span>
+              </div>
+              <div className="hero-metric">
+                <strong>10+500 gap</strong>
+                <span>Server refuses overlap</span>
+              </div>
+              <div className="hero-metric">
+                <strong>Variant B</strong>
+                <span>Lab failure revocations</span>
+              </div>
+            </div>
+          </div>
+
+          <HighwaySpecimen3D height={252} title="IRC-37 Pavement Structure" />
         </div>
       </section>
 
       <section className="login-form">
         <form className="login-card" onSubmit={submit}>
-          <div>
-            <h2 style={{ fontSize: 24 }}>Sign in</h2>
-            <p className="muted" style={{ fontSize: 12.5, marginTop: 6 }}>
-              Demo accounts below use the password <span className="mono">demo1234</span>.
-            </p>
+          <div className="row" style={{ justifyContent: 'space-between', alignItems: 'flex-start' }}>
+            <div>
+              <h2 style={{ fontSize: 24 }}>Sign in</h2>
+              <p className="muted" style={{ fontSize: 12.5, marginTop: 4 }}>
+                All seeded accounts use <span className="mono">demo1234</span>.
+              </p>
+            </div>
+            {onToggleTheme && (
+              <button
+                type="button"
+                className="btn btn-ghost btn-sm theme-toggle"
+                onClick={onToggleTheme}
+                title={`Switch to ${theme === 'dark' ? 'Light' : 'Dark'} theme`}
+              >
+                <Icon name={theme === 'dark' ? 'sun' : 'moon'} size={14} />
+                <span>{theme === 'dark' ? 'Light' : 'Dark'}</span>
+              </button>
+            )}
           </div>
 
           <label className="field">
@@ -152,20 +181,30 @@ export default function Login({ onSignedIn }) {
 
           <div className="divider" />
           <div className="row" style={{ justifyContent: 'space-between' }}>
-            <span className="eyebrow">One-click demo accounts</span>
-            <span className="tiny muted">pick any role</span>
+            <span className="eyebrow">Quick role access</span>
+            <span className="tiny muted">one-click sign in</span>
           </div>
-          <div className="demo-list">
-            {(accounts.data?.accounts ?? []).map((account) => (
-              <button className="demo-item" type="button" key={account.email} onClick={() => pick(account)} disabled={busy}>
-                <span className="avatar">{account.name.split(' ').map((part) => part[0]).slice(0, 2).join('')}</span>
-                <span style={{ flex: 1, minWidth: 0 }}>
-                  <span className="demo-name" style={{ display: 'block' }}>{account.name}</span>
-                  <span className="demo-meta">{ROLE_LABEL[account.role]}{account.org ? ` · ${account.org}` : ''}</span>
-                </span>
-                <Icon name="chevron" size={14} />
-              </button>
-            ))}
+          <div className="demo-grid">
+            {accountList.map((account) => {
+              const isSelected = (hoverEmail || email) === account.email;
+              return (
+                <button
+                  className={`demo-item ${isSelected ? 'active' : ''}`}
+                  type="button"
+                  key={account.email}
+                  onMouseEnter={() => setHoverEmail(account.email)}
+                  onMouseLeave={() => setHoverEmail(null)}
+                  onClick={() => pick(account)}
+                  disabled={busy}
+                >
+                  <span className="avatar">{account.name.split(' ').map((part) => part[0]).slice(0, 2).join('')}</span>
+                  <span style={{ flex: 1, minWidth: 0 }}>
+                    <span className="demo-name truncate" style={{ display: 'block' }}>{account.name}</span>
+                    <span className="demo-meta truncate" style={{ display: 'block' }}>{ROLE_LABEL[account.role]}</span>
+                  </span>
+                </button>
+              );
+            })}
             {accounts.loading && <span className="tiny muted">Loading demo accounts…</span>}
           </div>
         </form>

@@ -75,13 +75,21 @@ export function getRfi(store, rfiId) {
 export const segmentsOf = (store, rfiId) =>
   store.all('SELECT * FROM rfi_segments WHERE rfi_id = ? ORDER BY seq_index, from_m', rfiId);
 
-/** Every approved, not revoked stretch of one layer in a package. */
+/** Every approved stretch of one layer in a package (optionally as of a past ISO timestamp). */
 export function approvedSegments(store, packageId, layerId, cutoffIso = null) {
+  if (cutoffIso) {
+    const sql = `SELECT s.*, r.code AS rfi_code FROM rfi_segments s JOIN rfis r ON r.id = s.rfi_id
+                 WHERE r.package_id = ? AND r.layer_id = ?
+                   AND s.decided_at IS NOT NULL AND s.decided_at <= ?
+                   AND ((s.status = 'approved' AND (s.revoked_at IS NULL OR s.revoked_at > ?))
+                        OR (s.status = 'revoked' AND s.revoked_at IS NOT NULL AND s.revoked_at > ?))
+                 ORDER BY s.from_m`;
+    return store.all(sql, packageId, layerId, cutoffIso, cutoffIso, cutoffIso);
+  }
   const sql = `SELECT s.*, r.code AS rfi_code FROM rfi_segments s JOIN rfis r ON r.id = s.rfi_id
-               WHERE r.package_id = ? AND r.layer_id = ? AND s.status = 'approved' AND s.revoked_at IS NULL`;
-  return cutoffIso
-    ? store.all(`${sql} AND s.decided_at <= ? ORDER BY s.from_m`, packageId, layerId, cutoffIso)
-    : store.all(`${sql} ORDER BY s.from_m`, packageId, layerId);
+               WHERE r.package_id = ? AND r.layer_id = ? AND s.status = 'approved' AND s.revoked_at IS NULL
+               ORDER BY s.from_m`;
+  return store.all(sql, packageId, layerId);
 }
 
 export const approvedIntervals = (store, packageId, layerId, cutoffIso = null) =>
@@ -377,28 +385,9 @@ const rootCode = (code) => code.replace(/\/R\d+$/, '');
  * engineer was looking at, so a second actor gets a clear 409.
  */
 export function decideRfi(store, actor, rfiId, input) {
-  const rfi = getRfi(store, rfiId);
-  assertPackageAccess(store, actor, rfi.package_id);
-  assertTransition('decide', rfi, actor);
-
   const decision = input.decision;
   if (!['approved', 'rejected', 'partial'].includes(decision)) {
     throw new HttpError(400, 'BAD_DECISION', 'Decision must be approved, rejected or partial');
-  }
-  const pending = store.all(
-    `SELECT * FROM rfi_segments WHERE rfi_id = ? AND status = 'pending' ORDER BY from_m`, rfi.id,
-  );
-  const pendingIntervals = pending.map((s) => [s.from_m, s.to_m]);
-  const pendingMetres = coveredLength(pendingIntervals);
-  if (!pending.length) throw new HttpError(409, 'NOTHING_TO_DECIDE', 'This RFI has no stretch left to decide');
-
-  const layer = getLayer(store, rfi.layer_id);
-  // Variant B guard: the layer below may have lost its approval while this RFI
-  // sat in the queue. Approving it now would put accepted work on ground that
-  // is no longer accepted, so the base rule is re-checked at decision time too.
-  if (decision !== 'rejected') {
-    const { lower, gaps } = lowerLayerGaps(store, rfi.package_id, layer.seq, rfi.from_m, rfi.to_m);
-    if (gaps.length) throw layerOrderError(lower, gaps);
   }
   const rejectReason = (input.reason ?? '').trim();
   if ((decision === 'rejected' || decision === 'partial') && rejectReason.length < 4) {
@@ -406,6 +395,33 @@ export function decideRfi(store, actor, rfiId, input) {
   }
 
   return store.tx(() => {
+    const rfi = getRfi(store, rfiId);
+    assertPackageAccess(store, actor, rfi.package_id);
+    if (!TRANSITIONS.decide.roles.includes(actor.role)) {
+      assertTransition('decide', rfi, actor);
+    }
+    if (input.version !== undefined && input.version !== rfi.version) {
+      throw new HttpError(409, 'CONCURRENT_UPDATE',
+        'This RFI changed while you were looking at it. Reload and check the current state.',
+        { rfiId: rfi.id });
+    }
+    assertTransition('decide', rfi, actor);
+
+    const pending = store.all(
+      `SELECT * FROM rfi_segments WHERE rfi_id = ? AND status = 'pending' ORDER BY from_m`, rfi.id,
+    );
+    const pendingIntervals = pending.map((s) => [s.from_m, s.to_m]);
+    const pendingMetres = coveredLength(pendingIntervals);
+    if (!pending.length) throw new HttpError(409, 'NOTHING_TO_DECIDE', 'This RFI has no stretch left to decide');
+
+    const layer = getLayer(store, rfi.layer_id);
+    // Variant B guard: the layer below may have lost its approval while this RFI
+    // sat in the queue. Approving it now would put accepted work on ground that
+    // is no longer accepted, so the base rule is re-checked at decision time too.
+    if (decision !== 'rejected') {
+      const { lower, gaps } = lowerLayerGaps(store, rfi.package_id, layer.seq, rfi.from_m, rfi.to_m);
+      if (gaps.length) throw layerOrderError(lower, gaps);
+    }
     const at = nowIso();
 
     if (decision === 'rejected') {
@@ -612,7 +628,7 @@ export function revokeApproval(store, actor, rfiId, input) {
           `INSERT INTO rfi_segments (id, rfi_id, seq_index, from_m, to_m, status, decided_at, engineer_id, reason, revoked_at, revoked_reason)
            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
           newId(), rfi.id, seg.seq_index, part.fromM, part.toM, part.status,
-          part.status === 'approved' ? seg.decided_at : at, actor.id,
+          seg.decided_at ?? at, actor.id,
           part.status === 'approved' ? seg.reason ?? null : reason,
           part.status === 'revoked' ? at : null,
           part.status === 'revoked' ? reason : null,

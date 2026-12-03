@@ -9,10 +9,11 @@ import Strip from './pages/strip.jsx';
 import Dashboard from './pages/dashboard.jsx';
 import AdminPage from './pages/admin.jsx';
 import RfiDetail from './components/rfi-detail.jsx';
+import CommandPalette from './components/command-palette.jsx';
 
 const VIEWS = [
   { id: 'register', key: '1', label: 'Register', icon: 'register', title: 'RFI register', sub: 'Every request for inspection, in one queue' },
-  { id: 'strip', key: '2', label: 'Strip view', icon: 'strip', title: 'Strip view', sub: 'Chainage across, layers down, coloured by approval' },
+  { id: 'strip', key: '2', label: 'Strip & 3D Twin', icon: 'strip', title: 'Strip view & 3D twin', sub: 'Chainage across, six road layers stacked, time-travel enabled' },
   { id: 'dashboard', key: '3', label: 'Progress', icon: 'dashboard', title: 'Progress dashboard', sub: 'Approved km against the monthly plan' },
   { id: 'admin', key: '4', label: 'Admin', icon: 'admin', title: 'Administration', sub: 'People, packages, layers and the audit trail' },
 ];
@@ -34,6 +35,7 @@ function Shell() {
   const [view, setView] = useState(readHash);
   const [pkgId, setPkgId] = useState(null);
   const [openRfiId, setOpenRfiId] = useState(null);
+  const [paletteOpen, setPaletteOpen] = useState(false);
   const [refreshKey, setRefreshKey] = useState(0);
   const [theme, setTheme] = useState(readTheme);
 
@@ -64,9 +66,15 @@ function Shell() {
     setTheme((current) => applyTheme(otherTheme(current)));
   }, []);
 
-  // 1–4 jump between views, T flips the theme. Ignored while typing or in a dialog.
+  // 1–4 jump between views, T flips theme, Ctrl/Cmd+K opens command palette.
   useEffect(() => {
     const onKey = (event) => {
+      if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === 'k') {
+        if (!auth.user) return;
+        event.preventDefault();
+        setPaletteOpen((open) => !open);
+        return;
+      }
       if (event.metaKey || event.ctrlKey || event.altKey) return;
       if (isTyping(event.target)) return;
       if (document.querySelector('[role="dialog"]')) return;
@@ -108,11 +116,13 @@ function Shell() {
     pkg: visiblePackages.find((pkg) => pkg.id === pkgId) ?? null,
     pkgId,
     setPkgId,
+    theme,
     toast,
     refreshKey,
+    navigate,
     openRfi: (id) => setOpenRfiId(id),
     onChanged: () => setRefreshKey((key) => key + 1),
-  }), [auth.user, auth.meta, visiblePackages, pkgId, toast, refreshKey]);
+  }), [auth.user, auth.meta, visiblePackages, pkgId, theme, toast, refreshKey, navigate]);
 
   if (auth.loading) {
     return (
@@ -122,7 +132,7 @@ function Shell() {
     );
   }
 
-  if (!auth.user) return <Login onSignedIn={loadMeta} />;
+  if (!auth.user) return <Login theme={theme} onToggleTheme={toggleTheme} onSignedIn={loadMeta} />;
 
   const active = VIEWS.find((item) => item.id === view) ?? VIEWS[0];
   const navItems = VIEWS.filter((item) => (item.id === 'admin' ? ['admin', 'manager'].includes(auth.user.role) : true));
@@ -137,6 +147,12 @@ function Shell() {
             <div className="brand-sub">RFI &amp; layer progress</div>
           </div>
         </div>
+
+        <button className="cmd-trigger" type="button" onClick={() => setPaletteOpen(true)} title="Open quick jump (Ctrl+K)">
+          <Icon name="search" size={13} />
+          <span>Quick jump…</span>
+          <kbd>Ctrl K</kbd>
+        </button>
 
         <nav className="nav">
           <div className="eyebrow nav-label">Workspace</div>
@@ -158,7 +174,7 @@ function Shell() {
             <div className="avatar">{auth.user.name.split(' ').map((part) => part[0]).slice(0, 2).join('')}</div>
             <div style={{ minWidth: 0 }}>
               <div className="user-name truncate">{auth.user.name}</div>
-              <div className="user-role">{ROLE_LABEL[auth.user.role]}{auth.user.org ? ` · ${auth.user.org}` : ''}</div>
+              <div className="user-role truncate">{ROLE_LABEL[auth.user.role]}{auth.user.org ? ` · ${auth.user.org}` : ''}</div>
             </div>
           </div>
           <button className="signout" onClick={signOut}>
@@ -192,7 +208,7 @@ function Shell() {
               className="btn btn-ghost btn-sm theme-toggle"
               onClick={toggleTheme}
               aria-pressed={theme === 'light'}
-              title={`${theme === 'dark' ? 'Light' : 'Dark'} theme (T)`}
+              title={`${theme === 'dark' ? 'Light (Studio)' : 'Dark (Obsidian)'} theme (T)`}
             >
               <Icon name={theme === 'dark' ? 'sun' : 'moon'} size={14} />
               <span className="theme-toggle-label">{theme === 'dark' ? 'Light' : 'Dark'}</span>
@@ -219,6 +235,15 @@ function Shell() {
           onChanged={() => setRefreshKey((key) => key + 1)}
         />
       )}
+
+      <CommandPalette
+        open={paletteOpen}
+        onClose={() => setPaletteOpen(false)}
+        ctx={ctx}
+        theme={theme}
+        onToggleTheme={toggleTheme}
+        onNavigate={navigate}
+      />
     </div>
   );
 }

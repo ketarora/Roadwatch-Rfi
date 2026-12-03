@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useMemo, useState } from 'react';
 import { api } from '../api.js';
 import {
   Field, Icon, Loading, Modal, useApi, useToast,
@@ -8,13 +8,26 @@ import { fmtChainage, fmtDateTime, ROLE_LABEL } from '../format.js';
 export default function AdminPage({ ctx }) {
   const toast = useToast();
   const meta = useApi(() => api.meta(), [ctx.refreshKey]);
-  const audit = useApi(() => api.audit({ limit: 80 }), [ctx.refreshKey]);
+  const audit = useApi(() => api.audit({ limit: 150 }), [ctx.refreshKey]);
   const [modal, setModal] = useState(null);
+  const [auditQuery, setAuditQuery] = useState('');
+  const [actionFilter, setActionFilter] = useState('all');
 
   const users = meta.data?.users ?? [];
   const packages = meta.data?.packages ?? ctx.packages;
   const layers = meta.data?.layers ?? ctx.meta?.layers ?? [];
   const isAdmin = ctx.user.role === 'admin';
+
+  const filteredAudit = useMemo(() => {
+    const q = auditQuery.trim().toLowerCase();
+    return (audit.data?.entries ?? []).filter((entry) => {
+      if (actionFilter !== 'all' && !String(entry.action).includes(actionFilter)) return false;
+      if (!q) return true;
+      return `${entry.actor_name} ${entry.entity} ${entry.action} ${entry.detail ?? ''} ${entry.old_value ?? ''} ${entry.new_value ?? ''}`
+        .toLowerCase()
+        .includes(q);
+    });
+  }, [audit.data, auditQuery, actionFilter]);
 
   return (
     <div className="stack">
@@ -88,7 +101,7 @@ export default function AdminPage({ ctx }) {
               <React.Fragment key={layer.id}>
                 <div style={{
                   display: 'flex', alignItems: 'center', gap: 8, padding: '8px 12px', borderRadius: 9,
-                  border: '1px solid var(--line)', background: 'rgba(255,255,255,0.02)',
+                  border: '1px solid var(--line)', background: 'var(--surface-1)',
                 }}>
                   <i className="swatch" style={{ background: layer.color }} />
                   <div>
@@ -106,13 +119,96 @@ export default function AdminPage({ ctx }) {
       <div className="card">
         <div className="card-head">
           <div>
-            <div className="card-title">Audit trail</div>
-            <div className="card-sub">Append-only · enforced by a database trigger</div>
+            <div className="card-title">Role × Capability Governance Matrix</div>
+            <div className="card-sub">Server-enforced API permissions across the four workspace roles</div>
           </div>
           <div className="spacer" />
-          <span className="card-sub">{audit.data?.entries?.length ?? 0} latest rows</span>
+          <span className="badge amber no-dot">Your role: {ROLE_LABEL[ctx.user.role] ?? ctx.user.role}</span>
         </div>
-        <div className="card-body" style={{ paddingTop: 10 }}>
+        <div className="table-wrap">
+          <table className="data" style={{ fontSize: 12 }}>
+            <thead>
+              <tr>
+                <th>Server capability</th>
+                {['contractor', 'engineer', 'manager', 'admin'].map((r) => (
+                  <th key={r} style={{ textAlign: 'center', color: ctx.user.role === r ? 'var(--brand)' : undefined }}>
+                    {ROLE_LABEL[r]}{ctx.user.role === r ? ' (you)' : ''}
+                  </th>
+                ))}
+              </tr>
+            </thead>
+            <tbody>
+              {[
+                ['Raise, edit & resubmit RFIs', true, false, false, false],
+                ['Schedule, log inspection & decide', false, true, false, false],
+                ['Partial split & Variant B revoke', false, true, false, false],
+                ['Attach photos (unlocked) & CSV export', true, true, true, true],
+                ['Monthly S-curve plan & audit read', false, false, true, true],
+                ['Provision users & packages', false, false, false, true],
+              ].map(([cap, c, e, m, a]) => (
+                <tr key={cap} style={{ cursor: 'default' }}>
+                  <td style={{ fontWeight: 550 }}>{cap}</td>
+                  {[c, e, m, a].map((allowed, i) => {
+                    const roleKey = ['contractor', 'engineer', 'manager', 'admin'][i];
+                    return (
+                      <td
+                        key={roleKey}
+                        style={{
+                          textAlign: 'center',
+                          background: ctx.user.role === roleKey ? 'var(--brand-soft)' : undefined,
+                        }}
+                      >
+                        <span className={`badge ${allowed ? 'green' : 'slate'} no-dot`}>
+                          {allowed ? 'Allowed' : 'Blocked'}
+                        </span>
+                      </td>
+                    );
+                  })}
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      </div>
+
+      <div className="card">
+        <div className="card-head">
+          <div>
+            <div className="card-title">Audit trail</div>
+            <div className="card-sub">Append-only · enforced by SQLite BEFORE UPDATE / DELETE triggers</div>
+          </div>
+          <div className="spacer" />
+          <span className="badge green no-dot">Immutable DB Trigger</span>
+          <span className="card-sub">{filteredAudit.length} rows</span>
+        </div>
+        <div className="card-body" style={{ paddingTop: 12 }}>
+          <div className="row" style={{ marginBottom: 12, gap: 10 }}>
+            <div className="segmented">
+              {[
+                ['all', 'All'],
+                ['decision', 'Decisions'],
+                ['partial', 'Partial'],
+                ['revoked', 'Revoked'],
+                ['at_risk', 'At risk'],
+                ['evidence', 'Evidence'],
+              ].map(([id, label]) => (
+                <button key={id} className={actionFilter === id ? 'active' : ''} onClick={() => setActionFilter(id)}>
+                  {label}
+                </button>
+              ))}
+            </div>
+            <div style={{ position: 'relative', flex: 1, minWidth: 180, maxWidth: 320 }}>
+              <input
+                className="input"
+                style={{ paddingLeft: 32 }}
+                placeholder="Search actor, RFI or detail"
+                value={auditQuery}
+                onChange={(e) => setAuditQuery(e.target.value)}
+              />
+              <span style={{ position: 'absolute', left: 10, top: 9, color: 'var(--muted-2)' }}><Icon name="search" size={14} /></span>
+            </div>
+          </div>
+
           {audit.loading && <Loading label="Loading audit trail" />}
           <div className="table-wrap">
             <table className="data" style={{ fontSize: 12 }}>
@@ -120,8 +216,12 @@ export default function AdminPage({ ctx }) {
                 <tr><th>When</th><th>Who</th><th>Entity</th><th>Action</th><th>Change</th><th>Detail</th></tr>
               </thead>
               <tbody>
-                {(audit.data?.entries ?? []).map((entry) => (
-                  <tr key={entry.id} style={{ cursor: 'default' }}>
+                {filteredAudit.map((entry) => (
+                  <tr
+                    key={entry.id}
+                    style={{ cursor: entry.entity === 'rfi' ? 'pointer' : 'default' }}
+                    onClick={() => entry.entity === 'rfi' && ctx.openRfi(entry.entity_id)}
+                  >
                     <td className="mono tiny muted" style={{ whiteSpace: 'nowrap' }}>{fmtDateTime(entry.at)}</td>
                     <td>{entry.actor_name}<div className="cell-sub">{entry.actor_role}</div></td>
                     <td className="mono tiny">{entry.entity}</td>
@@ -219,6 +319,7 @@ function AddPerson({ packages, onClose, onDone }) {
               return (
                 <button
                   key={pkg.id}
+                  type="button"
                   className={`chip ${checked ? 'active' : ''}`}
                   onClick={() => setPackageIds((prev) => (checked ? prev.filter((id) => id !== pkg.id) : [...prev, pkg.id]))}
                 >

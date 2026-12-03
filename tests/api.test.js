@@ -226,4 +226,134 @@ test('http contract', async (t) => {
     const missing = await fetch(`${BASE}/api/does-not-exist`);
     assert.equal(missing.status, 401, 'unauthenticated first');
   });
+
+  await t.test('stretch: asOf time-travel, weekly PDF and CSV export all serve real data', async () => {
+    const pm = await login('pm@rodic.in');
+    const meta = await (await authGet('/api/meta', pm.cookie)).json();
+    const pkg1 = meta.packages.find((p) => p.code === 'PKG-1');
+
+    // Today DBM has 2.500 km (0+500-1+000 revoked today); 20 days ago it had 3.000 km.
+    const todayProg = await (await authGet(`/api/progress?packageId=${pkg1.id}`, pm.cookie)).json();
+    assert.equal(todayProg.layers.find((l) => l.layer.code === 'DBM').approvedKm, 2.5);
+
+    const past20 = new Date(Date.now() - 20 * 864e5).toISOString().slice(0, 10);
+    const pastProg = await (await authGet(`/api/progress?packageId=${pkg1.id}&asOf=${past20}`, pm.cookie)).json();
+    assert.equal(pastProg.layers.find((l) => l.layer.code === 'DBM').approvedKm, 3);
+
+    const pdfRes = await authGet(`/api/reports/weekly.pdf?packageId=${pkg1.id}`, pm.cookie);
+    assert.equal(pdfRes.status, 200);
+    assert.equal(pdfRes.headers.get('content-type'), 'application/pdf');
+    const pdfBytes = Buffer.from(await pdfRes.arrayBuffer());
+    assert.match(pdfBytes.subarray(0, 8).toString('latin1'), /^%PDF-1\.4/);
+
+    const csvRes = await authGet(`/api/rfis/export.csv?packageId=${pkg1.id}`, pm.cookie);
+    assert.equal(csvRes.status, 200);
+    assert.match(csvRes.headers.get('content-type'), /text\/csv/);
+    const csvText = await csvRes.text();
+    assert.match(csvText, /PKG-1\/GSB\/0001/);
+  });
+
+  await t.test('two engineers deciding the same RFI simultaneously: exactly one wins', async () => {
+    const admin = await login('admin@rodic.in');
+    const eng1 = await login('engineer1@rodic.in');
+    const con1 = await login('contractor1@bharatinfra.example');
+    const meta = await (await authGet('/api/meta', admin.cookie)).json();
+    const pkg1 = meta.packages.find((p) => p.code === 'PKG-1');
+
+    // Provision a second engineer on PKG-1 for a genuine two-browser race.
+    const createEng = await fetch(`${BASE}/api/admin/users`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', origin: BASE, cookie: admin.cookie },
+      body: JSON.stringify({
+        name: 'Race Engineer', email: 'race.eng@rodic.in', role: 'engineer',
+        org: 'Rodic Consultants', password: 'password123', packageIds: [pkg1.id],
+      }),
+    });
+    assert.equal(createEng.status, 201);
+    const eng2 = await login('race.eng@rodic.in', 'password123');
+
+    // Raise, submit, schedule & inspect an Embankment RFI on 13+000-13+500.
+    const created = await (await fetch(`${BASE}/api/rfis`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', origin: BASE, cookie: con1.cookie },
+      body: JSON.stringify({ packageId: pkg1.id, layerId: meta.layers[0].id, from: '13+000', to: '13+500', description: 'Race test' }),
+    })).json();
+    const rfiId = created.rfi.id;
+    await fetch(`${BASE}/api/rfis/${rfiId}/submit`, { method: 'POST', headers: { origin: BASE, cookie: con1.cookie } });
+    await fetch(`${BASE}/api/rfis/${rfiId}/schedule`, { method: 'POST', headers: { origin: BASE, cookie: eng1.cookie } });
+    const inspected = await (await fetch(`${BASE}/api/rfis/${rfiId}/inspect`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', origin: BASE, cookie: eng1.cookie },
+      body: JSON.stringify({ notes: 'Ready' }),
+    })).json();
+    const version = inspected.rfi.version;
+
+    // Fire two simultaneous decisions with the exact same version token.
+    const [r1, r2] = await Promise.all([
+      fetch(`${BASE}/api/rfis/${rfiId}/decide`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json', origin: BASE, cookie: eng1.cookie },
+        body: JSON.stringify({ decision: 'approved', version }),
+      }),
+      fetch(`${BASE}/api/rfis/${rfiId}/decide`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json', origin: BASE, cookie: eng2.cookie },
+        body: JSON.stringify({ decision: 'rejected', reason: 'Concurrent rejection', version }),
+      }),
+    ]);
+
+    const statuses = [r1.status, r2.status].sort();
+    assert.deepEqual(statuses, [200, 409]);
+  });
+
+  await t.test('panel scenario end-to-end over HTTP: gap refusal -> partial split -> 0.300 km & R2', async () => {
+    const con1 = await login('contractor1@bharatinfra.example');
+    const eng1 = await login('engineer1@rodic.in');
+    const meta = await (await authGet('/api/meta', con1.cookie)).json();
+    const pkg1 = meta.packages.find((p) => p.code === 'PKG-1');
+    const wmm = meta.layers.find((l) => l.code === 'WMM');
+
+    // 1. WMM 10+000 to 11+000 refused naming the exact seeded GSB gap 10+500 to 10+700.
+    const refused = await fetch(`${BASE}/api/rfis`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', origin: BASE, cookie: con1.cookie },
+      body: JSON.stringify({ packageId: pkg1.id, layerId: wmm.id, from: '10+000', to: '11+000', description: 'Gap check' }),
+    });
+    assert.equal(refused.status, 409);
+    const refusedBody = await refused.json();
+    assert.equal(refusedBody.code, 'LAYER_ORDER');
+    assert.match(refusedBody.error, /GSB not approved on 10\+500 to 10\+700/);
+
+    // 2. WMM 10+000 to 10+500 accepted, submitted, scheduled, inspected, partly approved 10+000-10+300.
+    const created = await (await fetch(`${BASE}/api/rfis`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', origin: BASE, cookie: con1.cookie },
+      body: JSON.stringify({ packageId: pkg1.id, layerId: wmm.id, from: '10+000', to: '10+500', description: 'Valid stretch' }),
+    })).json();
+    const id = created.rfi.id;
+    await fetch(`${BASE}/api/rfis/${id}/submit`, { method: 'POST', headers: { origin: BASE, cookie: con1.cookie } });
+    await fetch(`${BASE}/api/rfis/${id}/schedule`, { method: 'POST', headers: { origin: BASE, cookie: eng1.cookie } });
+    const inspected = await (await fetch(`${BASE}/api/rfis/${id}/inspect`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', origin: BASE, cookie: eng1.cookie },
+      body: JSON.stringify({ notes: 'Density 98.5%' }),
+    })).json();
+    const decided = await (await fetch(`${BASE}/api/rfis/${id}/decide`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', origin: BASE, cookie: eng1.cookie },
+      body: JSON.stringify({
+        decision: 'partial', approvedFrom: '10+000', approvedTo: '10+300',
+        reason: 'Surface irregular at 10+350', version: inspected.rfi.version,
+      }),
+    })).json();
+
+    assert.equal(decided.rfi.status, 'partly_approved');
+    assert.equal(decided.childRevision.from_m, 10300);
+    assert.equal(decided.childRevision.to_m, 10500);
+    assert.match(decided.childRevision.code, /\/R2$/);
+
+    const progress = await (await authGet(`/api/progress?packageId=${pkg1.id}`, eng1.cookie)).json();
+    // Seeded WMM was 6.000 km + 0.300 km = 6.300 km.
+    assert.equal(progress.layers.find((l) => l.layer.code === 'WMM').approvedKm.toFixed(3), '6.300');
+  });
 });

@@ -4,7 +4,8 @@ import { fixture } from './helpers.js';
 import {
   createRfi, decideRfi, getRfi, inspectRfi, revokeApproval, scheduleRfi, submitRfi,
 } from '../server/lib/domain.js';
-import { packageProgress } from '../server/lib/reporting.js';
+import { buildWeeklyReportPdf } from '../server/lib/pdf.js';
+import { dashboard, packageProgress, stripView } from '../server/lib/reporting.js';
 
 /** Raise, submit, inspect and approve one stretch in a single call. */
 function approved(store, f, layerCode, fromM, toM) {
@@ -137,4 +138,64 @@ test('at-risk clears itself when the base layer is approved again', () => {
 
   // The cleared stretch is still approved and still counted once.
   assert.equal(layerKm(f.store, f, 'GSB'), 1);
+});
+
+/*
+ * Stretch #1 & #2 & draft parity:
+ * - Draft RFIs show as 'draft' on stripView and do not inflate underInspectionKm.
+ * - Time-travel asOf reconstructs approved km prior to a later revocation.
+ * - Weekly PDF generator renders a valid PDF 1.4 binary buffer.
+ */
+test('draft RFIs stay distinct on stripView and never inflate underInspectionKm', () => {
+  const f = fixture();
+  const rfi = createRfi(f.store, f.contractor, {
+    packageId: f.pkg.id, layerId: f.layers.EMBANKMENT.id, fromM: 0, toM: 1000, description: 'Draft emb',
+  });
+  const s1 = stripView(f.store, f.pkg.id).layers.find((l) => l.layer.code === 'EMBANKMENT');
+  assert.equal(s1.segments[0].status, 'draft');
+  assert.equal(s1.underInspectionKm, 0);
+  assert.equal(packageProgress(f.store, f.pkg.id).layers.find((l) => l.layer.code === 'EMBANKMENT').underInspectionKm, 0);
+
+  submitRfi(f.store, f.contractor, rfi.id);
+  const s2 = stripView(f.store, f.pkg.id).layers.find((l) => l.layer.code === 'EMBANKMENT');
+  assert.equal(s2.segments[0].status, 'pending');
+  assert.equal(s2.underInspectionKm, 1);
+});
+
+test('asOf time-travel preserves historical progress prior to a later revocation', () => {
+  const f = fixture();
+  approved(f.store, f, 'EMBANKMENT', 0, 20000);
+  approved(f.store, f, 'SUBGRADE', 0, 20000);
+  approved(f.store, f, 'GSB', 0, 20000);
+  approved(f.store, f, 'WMM', 0, 20000);
+  const dbm = approved(f.store, f, 'DBM', 0, 2000);
+
+  // Backdate the DBM approval to 45 days ago, then revoke 0+500-1+000 today.
+  const past45 = new Date(Date.now() - 45 * 864e5).toISOString();
+  const past30 = new Date(Date.now() - 30 * 864e5).toISOString().slice(0, 10);
+  f.store.run('UPDATE rfis SET created_at = ?, submitted_at = ?, decided_at = ? WHERE id = ?', past45, past45, past45, dbm.id);
+  f.store.run('UPDATE rfi_segments SET decided_at = ? WHERE rfi_id = ?', past45, dbm.id);
+
+  revokeApproval(f.store, f.engineer, dbm.id, { fromM: 500, toM: 1000, reason: 'Core density failed' });
+
+  // Today: 1.500 km approved; 30 days ago (before revocation): 2.000 km approved.
+  assert.equal(layerKm(f.store, f, 'DBM'), 1.5);
+  const histProg = packageProgress(f.store, f.pkg.id, past30).layers.find((l) => l.layer.code === 'DBM');
+  assert.equal(histProg.approvedKm, 2);
+
+  const histStrip = stripView(f.store, f.pkg.id, past30).layers.find((l) => l.layer.code === 'DBM');
+  assert.equal(histStrip.approvedKm, 2);
+  assert.ok(histStrip.segments.every((s) => s.status === 'approved'));
+});
+
+test('weekly progress PDF builds a valid PDF 1.4 binary', () => {
+  const f = fixture();
+  approved(f.store, f, 'EMBANKMENT', 0, 4000);
+  const dash = dashboard(f.store, f.pkg.id);
+  const pdf = buildWeeklyReportPdf(dash);
+  const text = pdf.toString('latin1');
+  assert.match(text, /^%PDF-1\.4/);
+  assert.match(text, /%%EOF\s*$/);
+  assert.match(text, /PKG-1/);
+  assert.match(text, /APPROVED PROGRESS/);
 });

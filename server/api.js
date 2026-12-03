@@ -10,8 +10,9 @@ import {
   parseCookies, publicUser, userForToken,
 } from './lib/auth.js';
 import {
-  dashboard, listRfis, packageProgress, rfiDetail, stripView,
+  dashboard, exportRfisCsv, listRfis, packageProgress, rfiDetail, stripView,
 } from './lib/reporting.js';
+import { buildWeeklyReportPdf } from './lib/pdf.js';
 import { parseChainage } from './lib/chainage.js';
 import { addEvidence, evidenceFile, removeEvidence } from './lib/evidence.js';
 
@@ -183,6 +184,32 @@ export function createApi(store, { demoMode = true } = {}) {
     });
   }));
 
+  api.get('/rfis/export.csv', handshake(async (req, res) => {
+    const filters = query(z.object({
+      packageId: z.string().uuid().optional(),
+      layerId: z.string().uuid().optional(),
+      status: z.string().optional(),
+      q: z.string().max(80).optional(),
+      overdue: z.enum(['1', 'true']).optional(),
+      atRisk: z.enum(['1', 'true']).optional(),
+    }))(req);
+    if (filters.packageId && !canAccessPackage(store, req.user, filters.packageId)) {
+      throw new HttpError(403, 'FORBIDDEN_PACKAGE', 'You are not assigned to this package');
+    }
+    const csv = exportRfisCsv(store, req.user, {
+      packageId: filters.packageId,
+      layerId: filters.layerId,
+      status: filters.status,
+      q: filters.q,
+      overdue: Boolean(filters.overdue),
+      atRisk: Boolean(filters.atRisk),
+    });
+    res.set('Content-Type', 'text/csv; charset=utf-8');
+    res.set('Cache-Control', 'private, no-store');
+    res.set('Content-Disposition', 'attachment; filename="roadwatch-rfis.csv"');
+    res.send(csv);
+  }));
+
   api.get('/rfis/:id', handshake(async (req, res) => {
     const rfi = getRfi(store, idParam(req));
     if (!canSeeRfi(store, req.user, rfi)) {
@@ -242,14 +269,12 @@ export function createApi(store, { demoMode = true } = {}) {
       approvedTo: chainage.optional(),
       version: z.number().int().optional(),
     }))(req);
-    const current = getRfi(store, idParam(req));
-    if (input.version !== undefined && input.version !== current.version) {
-      throw new HttpError(409, 'CONCURRENT_UPDATE',
-        'This RFI changed while you were looking at it. Reload and check the current state.',
-        { rfiId: current.id });
-    }
-    const rfi = decideRfi(store, req.user, current.id, {
-      decision: input.decision, reason: input.reason, approvedFromM: input.approvedFrom, approvedToM: input.approvedTo,
+    const rfi = decideRfi(store, req.user, idParam(req), {
+      decision: input.decision,
+      reason: input.reason,
+      approvedFromM: input.approvedFrom,
+      approvedToM: input.approvedTo,
+      version: input.version,
     });
     res.json({ rfi: rfiDetail(store, rfi.id), childRevision: rfi.childRevision ?? null });
   }));
@@ -291,12 +316,21 @@ export function createApi(store, { demoMode = true } = {}) {
     res.status(201).json({ evidence, rfi: rfiDetail(store, evidence.rfi_id) });
   }));
 
+  const safeDispositionFilename = (name, fallback = 'download') => {
+    const cleaned = String(name ?? '')
+      .replace(/[\r\n\x00-\x1f\x7f"\\/;]+/g, '_')
+      .replace(/\s+/g, ' ')
+      .trim()
+      .slice(0, 120);
+    return cleaned || fallback;
+  };
+
   api.get('/evidence/:id', handshake(async (req, res) => {
     const row = evidenceFile(store, req.user, idParam(req));
     res.set('Content-Type', row.mime);
     res.set('Content-Length', String(row.bytes));
     res.set('Cache-Control', 'private, max-age=300');
-    res.set('Content-Disposition', `inline; filename="${row.filename.replace(/"/g, '')}"`);
+    res.set('Content-Disposition', `inline; filename="${safeDispositionFilename(row.filename, 'site-evidence')}"`);
     res.end(Buffer.from(row.data));
   }));
 
@@ -307,31 +341,50 @@ export function createApi(store, { demoMode = true } = {}) {
 
   /* -------------------------------------------------------------- reporting */
 
-  const packageIdQuery = (req) => {
-    const parsed = query(z.object({ packageId: z.string().uuid() }))(req);
+  const packageReportQuery = (req) => {
+    const parsed = query(z.object({
+      packageId: z.string().uuid(),
+      asOf: z.string().max(40).optional(),
+    }))(req);
     if (!canAccessPackage(store, req.user, parsed.packageId)) {
       throw new HttpError(403, 'FORBIDDEN_PACKAGE', 'You are not assigned to this package');
     }
-    return parsed.packageId;
+    return parsed;
   };
 
   api.get('/progress', handshake(async (req, res) => {
+    const { packageId, asOf } = packageReportQuery(req);
     res.set('Cache-Control', 'private, no-store');
-    res.json(packageProgress(store, packageIdQuery(req)));
+    res.json(packageProgress(store, packageId, asOf));
   }));
 
   api.get('/strip', handshake(async (req, res) => {
+    const { packageId, asOf } = packageReportQuery(req);
     res.set('Cache-Control', 'private, no-store');
-    res.json(stripView(store, packageIdQuery(req)));
+    res.json(stripView(store, packageId, asOf));
   }));
 
   api.get('/dashboard', handshake(async (req, res) => {
+    const { packageId, asOf } = packageReportQuery(req);
     res.set('Cache-Control', 'private, no-store');
-    res.json(dashboard(store, packageIdQuery(req)));
+    res.json(dashboard(store, packageId, new Date(), asOf));
+  }));
+
+  api.get('/reports/weekly.pdf', handshake(async (req, res) => {
+    const { packageId, asOf } = packageReportQuery(req);
+    const data = dashboard(store, packageId, new Date(), asOf);
+    const pdf = buildWeeklyReportPdf(data, { asOf: data.asOf });
+    const stamp = data.now.slice(0, 10);
+    res.set('Content-Type', 'application/pdf');
+    res.set('Content-Length', String(pdf.length));
+    res.set('Cache-Control', 'private, no-store');
+    const reportName = safeDispositionFilename(`roadwatch-${data.package.code}-weekly-${stamp}.pdf`, 'roadwatch-weekly.pdf');
+    res.set('Content-Disposition', `attachment; filename="${reportName}"`);
+    res.end(pdf);
   }));
 
   api.get('/plan', handshake(async (req, res) => {
-    const packageId = packageIdQuery(req);
+    const { packageId } = packageReportQuery(req);
     res.json({
       plan: store.all(
         `SELECT p.id, p.month, p.km, p.layer_id AS layerId, l.code AS layerCode

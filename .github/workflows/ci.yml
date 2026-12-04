@@ -27,8 +27,9 @@ jobs:
       - name: Install
         run: npm ci
 
-      # 41 tests: chainage algebra, the state machine, revocation (variant B),
-      # stretch endpoints (time-travel, PDF/CSV) and live HTTP contract.
+      # 57 tests: chainage algebra, the state machine, revocation (variant B),
+      # stretch endpoints (time-travel, PDF/CSV), live HTTP contract and the
+      # operations surface (probes, request ids, error codes, lockout, config).
       - name: Test
         run: npm test
 
@@ -46,5 +47,23 @@ jobs:
             sleep 0.5
           done
           curl -sf http://127.0.0.1:3000/api/health | tee /dev/stderr | grep -q '"ok":true'
+          curl -sf http://127.0.0.1:3000/api/ready | tee /dev/stderr | grep -q '"ready":true'
           curl -sf http://127.0.0.1:3000/ -o /dev/null -w '%{http_code}\n' | grep -q 200
           kill $SERVER_PID
+
+      # SIGTERM is only deliverable as a real signal on Linux; this proves the
+      # server drains, closes SQLite and exits 0 instead of being killed.
+      - name: Graceful shutdown on SIGTERM
+        if: runner.os == 'Linux'
+        shell: bash
+        run: |
+          node server/index.js > /tmp/roadwatch-shutdown.log 2>&1 &
+          SERVER_PID=$!
+          for i in $(seq 1 40); do
+            if curl -sf -o /dev/null http://127.0.0.1:3000/api/ready; then break; fi
+            sleep 0.5
+          done
+          kill -TERM $SERVER_PID
+          wait $SERVER_PID
+          echo "exit=$?"
+          grep -q 'closed cleanly' /tmp/roadwatch-shutdown.log

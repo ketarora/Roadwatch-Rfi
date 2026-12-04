@@ -7,7 +7,7 @@
 *Request-for-Inspection workflow for highway packages where the server enforces road-layer order along every metre of chainage, partial approvals split revisions automatically, and progress is computed strictly from approved stretches.*
 
 [![Node.js 22+ & 24](https://img.shields.io/badge/Node.js-22%2B%20%7C%2024-3cd99f?style=for-the-badge&logo=node.js&logoColor=white)](#2-one-command-quickstart)
-[![Tests 41/41 Passing](https://img.shields.io/badge/Tests-41%2F41%20Passing-3cd99f?style=for-the-badge&logo=checkmarx&logoColor=white)](#9-automated-test-suite-41-tests--ci)
+[![Tests 57/57 Passing](https://img.shields.io/badge/Tests-57%2F57%20Passing-3cd99f?style=for-the-badge&logo=checkmarx&logoColor=white)](#9-automated-test-suite-57-tests--ci)
 [![Variant B Revocation](https://img.shields.io/badge/Variant%20B-Live%20Revocation-f45b69?style=for-the-badge)](#4-core-engineering-rules--visual-proofs)
 [![Stretch Goals 3/3](https://img.shields.io/badge/Stretch%20Goals-3%2F3%20Shipped-f5b82e?style=for-the-badge)](#7-stretch-capabilities--senior-ui-craft)
 [![Docker Ready](https://img.shields.io/badge/Docker-Compose%20Ready-52a8ff?style=for-the-badge&logo=docker&logoColor=white)](#option-b--docker-compose)
@@ -18,7 +18,7 @@
 [Architecture & Schema](#6-system-architecture--data-model) •
 [Stretch & 3D Twin](#7-stretch-capabilities--senior-ui-craft) •
 [API & Security](#8-api-reference--security-posture) •
-[41 Tests](#9-automated-test-suite-41-tests--ci)
+[57 Tests](#9-automated-test-suite-57-tests--ci)
 
 </div>
 
@@ -54,9 +54,12 @@ On multi-package highway projects, contractors submit Requests for Inspection (*
 ### Option A — Node 22+ (zero external services, zero native builds)
 
 ```bash
-npm install
+npm ci               # once per clone: installs from package-lock.json (exact, reproducible)
 npm start            # builds the React UI into web/dist, seeds SQLite on first boot, serves on http://localhost:3000
 ```
+
+> [!NOTE]
+> `node_modules/` is not committed, so a fresh clone must install once. Running `npm start` before that fails with `'vite' is not recognized as an internal or external command` — the fix is `npm ci`, not a global install.
 
 ### Option B — Docker Compose
 
@@ -75,7 +78,9 @@ docker compose up --build   # builds multi-stage Node 22 Alpine container + pers
 | `npm run serve` | Start server directly using existing `web/dist` |
 | `npm run dev` | Run `node --watch server/index.js` while iterating on backend rules |
 | `npm run build` | Bundle React SPA into `web/dist` |
-| `npm test` | Run all **41 automated tests** (`node --test`: 27 domain/unit + 14 live HTTP contract) |
+| `npm test` | Run all **57 automated tests** (`node --test`: 27 domain/unit + 30 live HTTP contract) |
+| `npm run check` | The full gate CI runs: `npm test` followed by `npm run build` |
+| `npm run backup` | Write a consistent snapshot (`VACUUM INTO`) to `data/backups/`, pruning to the newest 14 |
 | `npm run seed` | Wipe tables safely (`resetSchema`) and re-seed sample data + site photography (`--fresh` implied) |
 
 ### Seeded Demo Accounts (Password: `demo1234`)
@@ -204,13 +209,17 @@ flowchart LR
 ### Repository Layout
 
 ```text
-├── Dockerfile & docker-compose.yml   # One-command containerized deployment (:3000 + persistent volume)
-├── .github/workflows/ci.yml          # Linux + Windows × Node 22 & 24 build, 41 tests & boot smoke check
+├── Dockerfile & docker-compose.yml   # Multi-stage build, non-root `node` user, readiness probe, 15 s drain
+├── .env.example                      # Every supported variable with its default and accepted values
+├── .github/workflows/ci.yml          # Linux + Windows × Node 22 & 24 build, 57 tests, boot smoke & SIGTERM drain
 ├── docs/media/                       # Technical infographics & architecture diagrams
+├── scripts/backup.js                 # `npm run backup`: VACUUM INTO snapshot + retention, safe while serving
 ├── server/
-│   ├── index.js                      # Express bootstrap, security headers, health check, static SPA & EADDRINUSE handler
+│   ├── index.js                      # Bootstrap: config, logger, listen, EADDRINUSE hints, SIGTERM drain
+│   ├── app.js                        # `createApp()` factory: request ids, probes, static SPA, error mapper
+│   ├── config.js                     # One validated read of every env var, named errors on bad input
 │   ├── api.js                        # Scoped REST endpoints, Zod schemas, Origin CSRF guard, PDF/CSV/photo routes
-│   ├── db.js                         # SQLite WAL setup, prepared-stmt cache, BEGIN IMMEDIATE, append-only audit triggers
+│   ├── db.js                         # SQLite WAL + schema version, prepared-stmt cache, BEGIN IMMEDIATE, audit triggers
 │   ├── seed.js                       # Deterministic NH-48 demo project + panel scenario + seeded site photography
 │   └── lib/
 │       ├── chainage.js               # Pure integer-metre interval algebra (parse, fmt, union, subtract, covers)
@@ -218,8 +227,10 @@ flowchart LR
 │       ├── reporting.js              # Approval-derived progress, strip view, dashboard S-curve, asOf time-travel, CSV
 │       ├── pdf.js                    # Zero-dependency PDF 1.4 generator for Weekly Package Progress Reports
 │       ├── evidence.js               # Magic-byte image verification, size/count caps, approval locking
+│       ├── http.js                   # One error contract: HttpError/zod/too-large/bad-JSON -> status + code
+│       ├── log.js                    # text|json logger + one line per request with requestId and duration
 │       └── auth.js                   # scrypt salted hashing, HttpOnly cookie sessions, login lockout throttling
-├── tests/                            # 41 automated tests (in-memory SQLite rules + live HTTP contract process)
+├── tests/                            # 57 automated tests (in-memory SQLite rules + live HTTP contract process)
 └── web/
     ├── public/img/                   # Dual-theme daylight & night engineering photography
     └── src/
@@ -291,6 +302,9 @@ All three Assignment 4 stretch goals are implemented end-to-end with zero brittl
 4. **Dual-Theme Harmony (`Obsidian Telemetry` + `Studio Contrast`) & Keyboard Speed**:
    * Press **`T`** to toggle between deep graphite-and-amber Dark mode and high-contrast Obsidian-Rail + Pure-White Light mode (even switching hero/banner photography from night paving to golden daylight!).
    * Press **`1`–`4`** to jump between views and **`Ctrl+K` / `⌘K`** for the quick-jump Command Palette.
+5. **A Register That Reads Like a Spreadsheet — and Prints Like a Report**:
+   * Every column header sorts (code, layer, chainage, status, age, contractor, engineer, raised) with `aria-sort` announced to screen readers, so the queue can be re-ordered without re-querying the server.
+   * Rows are keyboard targets (`Tab` to a row, `Enter`/`Space` to open), the loading state is a shimmer skeleton rather than a spinner, `prefers-reduced-motion` disables every transition, and `Ctrl+P` on the dashboard or register drops the chrome and prints a clean black-on-white brief.
 
 ---
 
@@ -303,7 +317,8 @@ All routes sit under `/api`, validate every body/query with `zod`, scope reads a
 
 | Method | Path | Scope / Role | Purpose |
 | --- | --- | --- | --- |
-| `GET` | `/api/health` | Public | Server liveness, DB counts (`no-store`) |
+| `GET` | `/api/health` | Public | Server liveness, version, uptime, DB counts (`no-store`) |
+| `GET` | `/api/ready` | Public | Readiness: a real query against SQLite, `schemaVersion`; `503` when it fails |
 | `POST` | `/api/auth/login` | Public (throttled) | Verify `scrypt` password, issue `HttpOnly`, `SameSite=Lax` `sid` cookie |
 | `POST` | `/api/auth/logout` | Any signed-in user | Revoke session row and clear cookie |
 | `GET` | `/api/me`, `/api/meta`, `/api/demo-accounts` | Scoped / Public (`DEMO_MODE`) | Current user, packages, layers, personnel |
@@ -336,13 +351,13 @@ All routes sit under `/api`, validate every body/query with `zod`, scope reads a
 
 ---
 
-## 9. Automated Test Suite (41 Tests) & CI
+## 9. Automated Test Suite (57 Tests) & CI
 
 ```bash
 npm test
 ```
 
-All **41 tests** run natively with zero external test frameworks (`node --test`) across an in-memory SQLite domain suite (`27` tests) and a real spawned HTTP contract server (`14` tests), verified across **Ubuntu & Windows** on **Node 22.x & 24.x** in [`.github/workflows/ci.yml`](.github/workflows/ci.yml):
+All **57 tests** run natively with zero external test frameworks (`node --test`) across an in-memory SQLite domain suite (`27` tests) and a real spawned HTTP contract server (`30` tests, `api.test.js` + `http.test.js`), verified across **Ubuntu & Windows** on **Node 22.x & 24.x** in [`.github/workflows/ci.yml`](.github/workflows/ci.yml):
 
 * **Domain & Chainage Suite (27 tests — `chainage.test.js`, `workflow.test.js`, `invariants.test.js`, `evidence.test.js`)**:
   * Parsing (`12+300`, `0+050`, plain metres), formatting, overlap-once `union`, multi-hole `subtract`.
@@ -351,6 +366,8 @@ All **41 tests** run natively with zero external test frameworks (`node --test`)
   * State machine role/order guards, contractor isolation, Variant B revocation demoting RFI status, dropping progress, flagging upper layers `at risk`, re-checking base approval at decision time, and clearing `at_risk` on re-approval.
   * Site photo magic-byte validation (`JPEG`/`PNG`/`WebP` vs renamed HTML), 2.5 MB cap, draft-only removal, approval locking, and SQLite `RAISE(ABORT)` audit immutability.
   * Stretch verification: draft strip parity (`draft` never inflates `underInspectionKm`), `asOf` pre-revocation historical restoration, and valid `%PDF-1.4` binary generation.
+* **Operations & Contract Suite (16 tests — `http.test.js`)**:
+  * `/api/health` vs `/api/ready` (liveness is not readiness), `X-Request-Id` generation and echo-through into error envelopes, `404 NOT_FOUND`, `400 BAD_JSON` for malformed bodies, `413 PAYLOAD_TOO_LARGE`, the `403 BAD_ORIGIN` cross-origin guard, `HttpOnly`/`SameSite=Lax` session cookies, login lockout (`429 RATE_LIMITED`), CSV `Content-Type`/`Content-Disposition`, a real `%PDF-` byte check, `PRAGMA user_version`, and configuration errors that name the offending variable.
 * **Live HTTP Contract Suite (14 tests — `api.test.js`)**:
   * Health endpoint, `401 UNAUTHENTICATED` JSON contracts, `403 BAD_ORIGIN` CSRF guard, `401` credential hiding, scoped cookies, `403 FORBIDDEN_ROLE` & `403 FORBIDDEN_PACKAGE`, `400 VALIDATION`, live photo upload/retrieval isolation, SPA HTML vs JSON 404 routing, live `?asOf=` / `/api/reports/weekly.pdf` / `/api/rfis/export.csv`, **simultaneous `Promise.all` two-engineer race (`200` vs `409`)**, and full end-to-end HTTP panel scenario.
 
@@ -381,3 +398,43 @@ All **41 tests** run natively with zero external test frameworks (`node --test`)
 | `node:sqlite` not found | Upgrade to **Node.js 22.5+** (`22.x` or `24.x`). |
 | UI looks stale after editing | Run `npm start` (or `npm run build`) so `web/dist` rebuilds before serving. |
 | Want a clean database reset | Run `npm run seed` (`--fresh` wipes tables safely in-process without Windows `EBUSY` unlink errors). |
+| `'vite' is not recognized as an internal or external command` | `node_modules/` is missing (fresh clone or new worktree). Run `npm ci`, then `npm start` again. |
+| `PORT must be an integer` / `LOG_LEVEL must be one of …` | Config is validated at boot and names the variable it rejected — check `.env.example` for the accepted values. |
+| Container shows `unhealthy` | The probe calls `/api/ready`, which runs a real SQLite query; a `503` means the mounted `DB_PATH` is not writable by the `node` user. |
+| Need a copy of the data while the server runs | `npm run backup` — `VACUUM INTO` takes a consistent snapshot without stopping the server. |
+
+---
+
+## 12. Configuration & Operations
+
+Every setting is optional; the defaults are what `npm start` uses. Values are parsed and validated once at boot (`server/config.js`); an invalid one stops the process with the variable named. `.env.example` documents the full set.
+
+| Variable | Default | What it does |
+| --- | --- | --- |
+| `HOST` | `127.0.0.1` | Bind interface. `0.0.0.0` only inside a container. |
+| `PORT` | `3000` | HTTP port. `0` is treated as the default, so a sandbox that exports `PORT=0` cannot move the demo off 3000; the bound port is logged on boot. |
+| `DB_PATH` | `data/roadwatch.db` | SQLite file (WAL, `synchronous=NORMAL`, `busy_timeout=5000`). |
+| `DEMO_MODE` | `1` | `0` stops serving `/api/demo-accounts` and the one-click role tiles. |
+| `LOG_LEVEL` | `info` | `debug` \| `info` \| `warn` \| `error`. |
+| `LOG_FORMAT` | `text` | `text` for a terminal, `json` for a log pipeline. |
+| `SLOW_REQUEST_MS` | `500` | Requests above this are logged at `warn`. |
+| `SHUTDOWN_GRACE_MS` | `10000` | How long `SIGTERM` waits for in-flight requests before exiting. |
+| `TRUST_PROXY` | `0` | Trust `X-Forwarded-For`/`Proto` — only behind a proxy you control. |
+
+### Probes, logs and shutdown
+
+* **`/api/health` is liveness** (process up, cheap counters). **`/api/ready` is readiness** (a real `SELECT` against SQLite, plus `schemaVersion` from `PRAGMA user_version`); it returns `503` when the database cannot answer. The Dockerfile probes `/api/ready`.
+* Every request logs one line with `requestId`, method, path, status, duration and the caller's role; `5xx` logs at `error`, anything over `SLOW_REQUEST_MS` at `warn`. Set `LOG_FORMAT=json` for machine-readable lines.
+* `X-Request-Id` is generated (or adopted from the caller) and returned on every response — including error envelopes — so a UI toast can be matched to a log line.
+* **`SIGTERM`/`SIGINT`** stop accepting connections, drain in-flight requests, close the SQLite handle, and force exit after `SHUTDOWN_GRACE_MS`. `docker compose` allows a 15 s grace period before `SIGKILL`.
+* **Backups**: `npm run backup` writes `data/backups/roadwatch-<timestamp>.db` using `VACUUM INTO` (safe while the server is running) and prunes to `BACKUP_KEEP` snapshots (default 14). Restore by stopping the server and copying a snapshot over `DB_PATH`.
+
+### Error contract
+
+Every failure leaves the API in one shape, so the UI never has to guess:
+
+```json
+{ "error": "GSB not approved on 10+500 to 10+700", "code": "LAYER_ORDER", "details": { "gaps": [] }, "requestId": "9f1c…" }
+```
+
+`VALIDATION`, `BAD_JSON`, `PAYLOAD_TOO_LARGE`, `UNAUTHENTICATED`, `FORBIDDEN_ROLE`, `FORBIDDEN_PACKAGE`, `BAD_ORIGIN`, `RATE_LIMITED`, `LAYER_ORDER`, `NOT_FOUND`, `INTERNAL` — mapped once in [`server/lib/http.js`](server/lib/http.js).

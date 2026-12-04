@@ -2,6 +2,8 @@ node_modules/
 data/*.db
 data/*.db-wal
 data/*.db-shm
+# snapshots written by `npm run backup` are data, not source
+data/backups/
 web/dist/
 .DS_Store
 *.log
@@ -10,6 +12,8 @@ web/dist/
 what to do
 *.env
 .env*
+# ...but the documented template is meant to be committed
+!.env.example
 
 # office lock files
 ~$*

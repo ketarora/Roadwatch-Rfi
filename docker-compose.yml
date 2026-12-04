@@ -8,10 +8,20 @@ services:
       PORT: "3000"
       DB_PATH: "/app/data/roadwatch.db"
       DEMO_MODE: "1"
+      LOG_FORMAT: "text"
+      SHUTDOWN_GRACE_MS: "10000"
+      NODE_ENV: "production"
     volumes:
       - roadwatch_data:/app/data
     restart: unless-stopped
+    # Let the server drain in-flight work before Docker escalates to SIGKILL.
+    stop_grace_period: 15s
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:3000/api/ready').then((r)=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"]
+      interval: 30s
+      timeout: 5s
+      start_period: 10s
+      retries: 3
 
 volumes:
   roadwatch_data:
-

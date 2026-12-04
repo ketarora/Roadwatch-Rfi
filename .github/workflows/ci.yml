@@ -27,8 +27,8 @@ jobs:
       - name: Install
         run: npm ci
 
-      # 28 tests: chainage algebra, the state machine, revocation (variant B),
-      # the domain invariants and the HTTP envelope against a real server.
+      # 41 tests: chainage algebra, the state machine, revocation (variant B),
+      # stretch endpoints (time-travel, PDF/CSV) and live HTTP contract.
       - name: Test
         run: npm test
 

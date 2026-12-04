@@ -5,3 +5,18 @@ data/*.db-shm
 web/dist/
 .DS_Store
 *.log
+
+# local notes and credentials - never commit
+what to do
+*.env
+.env*
+
+# office lock files
+~$*
+
+# bulky media that stays local: demo recording, deck exports, screenshot scratch
+docs/presentation/
+artifacts/
+
+# unrelated course work kept in the same folder
+ai-ml/

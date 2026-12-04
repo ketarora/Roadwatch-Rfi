@@ -1,0 +1,17 @@
+services:
+  roadwatch:
+    build: .
+    ports:
+      - "3000:3000"
+    environment:
+      HOST: "0.0.0.0"
+      PORT: "3000"
+      DB_PATH: "/app/data/roadwatch.db"
+      DEMO_MODE: "1"
+    volumes:
+      - roadwatch_data:/app/data
+    restart: unless-stopped
+
+volumes:
+  roadwatch_data:
+

@@ -1,375 +1,383 @@
-# RoadWatch — RFI workflow with layer-wise progress (Assignment 4 + Variant B)
+<div align="center">
 
-RoadWatch is the Request-for-Inspection system for a highway project. Contractors raise an RFI for one
-road layer over a chainage range; engineers schedule, inspect and approve, reject or **partly approve** it.
-The server enforces the layer order along the chainage and the progress dashboard is calculated **only**
-from approved stretches — so the progress report can never disagree with the approvals.
+# RoadWatch — Highway RFI & Approval-Driven Layer Control
 
-**Variant implemented: B — revoked approval.** A failed lab test lets an engineer revoke an approval on a
-stretch. Progress drops immediately and every upper-layer RFI on that stretch is flagged "at risk".
+**Assignment 4 · Variant B (Live Approval Revocation) · All 3 Stretch Goals Implemented**
+
+*Request-for-Inspection workflow for highway packages where the server enforces road-layer order along every metre of chainage, partial approvals split revisions automatically, and progress is computed strictly from approved stretches.*
+
+[![Node.js 22+ & 24](https://img.shields.io/badge/Node.js-22%2B%20%7C%2024-3cd99f?style=for-the-badge&logo=node.js&logoColor=white)](#2-one-command-quickstart)
+[![Tests 41/41 Passing](https://img.shields.io/badge/Tests-41%2F41%20Passing-3cd99f?style=for-the-badge&logo=checkmarx&logoColor=white)](#9-automated-test-suite-41-tests--ci)
+[![Variant B Revocation](https://img.shields.io/badge/Variant%20B-Live%20Revocation-f45b69?style=for-the-badge)](#4-core-engineering-rules--visual-proofs)
+[![Stretch Goals 3/3](https://img.shields.io/badge/Stretch%20Goals-3%2F3%20Shipped-f5b82e?style=for-the-badge)](#7-stretch-capabilities--senior-ui-craft)
+[![Docker Ready](https://img.shields.io/badge/Docker-Compose%20Ready-52a8ff?style=for-the-badge&logo=docker&logoColor=white)](#option-b--docker-compose)
+
+[Quickstart](#2-one-command-quickstart) •
+[Engineering Rules](#4-core-engineering-rules--visual-proofs) •
+[Field Walkthrough](#5-photo-paired-panel--field-walkthrough) •
+[Architecture & Schema](#6-system-architecture--data-model) •
+[Stretch & 3D Twin](#7-stretch-capabilities--senior-ui-craft) •
+[API & Security](#8-api-reference--security-posture) •
+[41 Tests](#9-automated-test-suite-41-tests--ci)
+
+</div>
+
+<p align="center">
+  <img src="web/public/img/daylight-corridor.jpg" alt="NH-48 Khalapur–Khopoli highway construction corridor with stepped asphalt layers, GSB shoulder and chainage survey stakes" width="100%" />
+</p>
 
 ---
 
-## 1. Run it (one command)
+## 1. Why RoadWatch Exists
+
+On multi-package highway projects, contractors submit Requests for Inspection (**RFIs**) along road chainage (`km+m`, bottom-to-top across 6 structural layers), while progress reports are traditionally compiled manually in disconnected spreadsheets. That disconnect produces three expensive failure modes: upper layers get built over unapproved bases, overlapping approvals double-count kilometres, and failed lab tests rarely roll back reported progress.
+
+**RoadWatch eliminates all three by construction:**
+
+| Failure Mode on Site | RoadWatch Server Guarantee |
+| --- | --- |
+| Paving WMM over an unapproved GSB gap | **Exact interval algebra (`[fromM, toM)`)** checks every metre of the layer below at creation, submission, *and* decision time — refusing gaps with `409 LAYER_ORDER` and naming the exact hole (`10+500 to 10+700`). |
+| Double-counting overlapping progress reports | **Progress is never stored.** Every read computes `coveredLength(union(approved_segments))`, so overlapping or split stretches are counted once and always match the Strip View and PDF report. |
+| Two engineers deciding the same RFI simultaneously | **`BEGIN IMMEDIATE` + optimistic `version` guard** (`UPDATE ... WHERE id = ? AND version = ?`) ensures exactly one winner (`200 OK`) and gives the second tab an explicit `409 CONCURRENT_UPDATE`. |
+| Failed lab core test discovered weeks after approval *(Variant B)* | **Partial or full revocation** splits `rfi_segments`, drops progress immediately, demotes the RFI badge (`Partly approved` / `Approval revoked`), flags overlapping upper-layer RFIs `at risk`, and auto-clears the flag when the base is re-approved. |
+| Tampered or undocumented inspection history | **Append-only `audit_log`** protected at the database engine layer by SQLite `BEFORE UPDATE` / `BEFORE DELETE` `RAISE(ABORT)` triggers. |
+
+<p align="center">
+  <img src="docs/media/corridor-3d-twin.jpg" alt="RoadWatch 3D Highway Corridor Digital Twin showing stacked pavement strata, green approved stretches, cobalt under inspection, red revoked block, amber at-risk halo and vertical laser chainage slice" width="100%" />
+</p>
+<p align="center"><em>Interactive 3D Corridor Twin: all 6 structural strata stacked bottom-to-top along 0+000 → 20+000 with live chainage probing, revoked segments, and at-risk halos.</em></p>
+
+---
+
+## 2. One-Command Quickstart
+
+### Option A — Node 22+ (zero external services, zero native builds)
 
 ```bash
 npm install
-npm start            # builds the UI, then serves API + UI on http://localhost:3000
+npm start            # builds the React UI into web/dist, seeds SQLite on first boot, serves on http://localhost:3000
 ```
 
-The database is created and seeded on first boot (`data/roadwatch.db`). Reset it any time:
+### Option B — Docker Compose
 
 ```bash
-npm run seed         # --fresh is implied by `npm run seed`
+docker compose up --build   # builds multi-stage Node 22 Alpine container + persistent /app/data volume on :3000
 ```
 
-Other scripts:
+> [!TIP]
+> **Windows PowerShell users:** if port `3000` is already busy, override it with `$env:PORT = 3100; npm start` (in bash/Linux/macOS use `PORT=3100 npm start`). Set `DEMO_MODE=0` to hide the one-click role picker on the sign-in page.
 
-| command | what it does |
+### Useful Scripts
+
+| Command | Purpose |
 | --- | --- |
-| `npm start` | builds the UI then serves API + UI on port 3000 (one command, fresh clone ok) |
-| `npm run serve` | serve only, without rebuilding the UI |
-| `npm run build` | builds the React UI into `web/dist` |
-| `npm run dev` | API with `--watch` on port 3000 |
-| `npm test` | 28 automated tests (`node --test`): 19 domain + 9 HTTP contract |
-| `npm run seed` | wipes and re-seeds sample data |
+| `npm start` | Build UI (`vite build`) then start Express API + static SPA on port `3000` |
+| `npm run serve` | Start server directly using existing `web/dist` |
+| `npm run dev` | Run `node --watch server/index.js` while iterating on backend rules |
+| `npm run build` | Bundle React SPA into `web/dist` |
+| `npm test` | Run all **41 automated tests** (`node --test`: 27 domain/unit + 14 live HTTP contract) |
+| `npm run seed` | Wipe tables safely (`resetSchema`) and re-seed sample data + site photography (`--fresh` implied) |
 
-> `npm start` builds the UI itself, so a fresh clone needs nothing but `npm install`. Built files are not committed.
-> `PORT` and `HOST` are respected; `DEMO_MODE=0` hides the one-click demo accounts on the login screen.
+### Seeded Demo Accounts (Password: `demo1234`)
 
-### Demo accounts (password `demo1234`)
-
-| email | role | package |
-| --- | --- | --- |
-| `contractor1@bharatinfra.example` | contractor (Bharat Infra) | PKG-1 |
-| `contractor2@saiconstruct.example` | contractor (Sai Constructions) | PKG-2 |
-| `engineer1@rodic.in` | engineer (Kabir Menon) | PKG-1 |
-| `engineer2@rodic.in` | engineer (Sana Qureshi) | PKG-2 |
-| `pm@rodic.in` | project manager | both |
-| `admin@rodic.in` | administrator | both |
-
-The login screen lists them; one click signs you in and lands on the right role.
+| Name | Email | Role | Assigned Scope |
+| --- | --- | --- | --- |
+| **Vikram Shetty** | `contractor1@bharatinfra.example` | Contractor *(Bharat Infra Pvt Ltd)* | `PKG-1` |
+| **Nisha Patel** | `contractor2@saiconstruct.example` | Contractor *(Sai Constructions)* | `PKG-2` |
+| **Kabir Menon** | `engineer1@rodic.in` | Engineer *(Rodic Consultants)* | `PKG-1` |
+| **Sana Qureshi** | `engineer2@rodic.in` | Engineer *(Rodic Consultants)* | `PKG-2` |
+| **Arjun Rao** | `pm@rodic.in` | Project Manager *(Rodic Consultants)* | `PKG-1` & `PKG-2` |
+| **Meera Iyer** | `admin@rodic.in` | Administrator *(Rodic Consultants)* | `PKG-1` & `PKG-2` |
 
 ---
 
-## 2. Stack and why
+## 3. Seeded NH-48 Project Telemetry (`PKG-1`)
 
-| choice | reason |
-| --- | --- |
-| **Node 22+ with `node:sqlite`** | Zero native build steps, so `npm install && npm start` reliably works on any reviewer machine. SQLite gives real transactions, which is what makes the two-engineers case honest. |
-| **Express + zod** | Small, familiar HTTP layer; zod keeps every request shape validated before it reaches the domain. |
-| **React 18 + Vite** | Fast, dependency-light SPA that can render the chainage strip and charts without a chart library. |
-| **Hand-written CSS** | A small design system for the console (dark, tabular figures) with no UI-kit lock-in. |
-| **`node:test`** | No test framework dependency; the tests import the domain directly. |
+The fresh seed (`24` RFIs project-wide, `27` chainage segments, `109` immutable audit rows, `5` site inspection photos) boots directly into the exact evaluation scenario on **NH-48 Khalapur–Khopoli (`PKG-1`, `0+000` to `20+000`)**:
 
-All rule enforcement lives in `server/lib/domain.js`, not in the UI. The UI is a client of those rules and
-receives the same refusals a script would.
+<p align="center">
+  <img src="docs/media/pkg1-progress-infographic.png" alt="NH-48 PKG-1 layer-wise approval-driven progress bars and telemetry summary" width="100%" />
+</p>
 
----
-
-## 3. Architecture
-
-```
-web/                     React SPA (register, strip view, progress, admin)
-server/
-  index.js               express bootstrap, static UI, /api/health
-  api.js                 HTTP routes, auth, validation, role checks
-  db.js                  schema, prepared-statement store, transactions, audit writer
-  seed.js                demo project + the panel's scenario
-  lib/chainage.js        interval algebra (parse, format, union, subtract, covers)
-  lib/domain.js          state machine, layer rule, overlap rule, decisions, revocation
-  lib/reporting.js       register, progress, strip view, dashboard read models
-  lib/auth.js            scrypt passwords, sessions, throttling
-tests/                   chainage + workflow tests against an in-memory database
+```mermaid
+xychart-beta
+    title "NH-48 PKG-1: Approved km vs. Planned-to-Date km by Pavement Layer"
+    x-axis ["Embankment", "Subgrade", "GSB", "WMM", "DBM", "BC"]
+    y-axis "Kilometres (km)" 0 --> 15
+    bar [12.0, 11.2, 11.2, 6.0, 2.5, 1.0]
+    line [13.8, 11.8, 11.4, 6.8, 4.4, 2.4]
 ```
 
-Request flow: `api.js` (validate + authenticate) → `domain.js` (rules, inside one `BEGIN IMMEDIATE`
-transaction) → `db.js` (write) → `reporting.js` (derive read models). Reporting never stores progress.
-
-### Progress is derived, not stored
-
-A stretch lives in `rfi_segments` with a status (`pending`, `approved`, `rejected`, `revoked`). Progress for
-a package/layer is the **union** of approved, not-revoked segments, so overlapping approvals can never double
-count: `coveredLength(union(segments))`. That single decision makes the strip view, the progress bars and the
-dashboard consistent by construction, and makes a revocation a one-row change instead of a recompute job.
+> **Reading the telemetry above:** `Embankment` (`12.0 km`) and `Subgrade` (`11.2 km`) support `GSB` (`11.2 km`, which intentionally leaves a **200 m gap at `10+500–10+700`**). `DBM` drops from `3.00 km` to **`2.50 km`** because `0+500–1+000` was revoked after core test `DBM-114` failed (`96.1%` vs `98%`), automatically flagging `BC` (`1.00 km`) above it **`at risk`**.
 
 ---
 
-## 4. Data model
+## 4. Core Engineering Rules & Visual Proofs
 
+### Rule 1 & 2 — Half-Open Chainage Algebra & Layer-Order Enforcement
+
+Every stretch is stored in integer metres as a half-open interval `[fromM, toM)` in [`server/lib/chainage.js`](server/lib/chainage.js). Adjacent ranges such as `[10000, 10500)` and `[10500, 10700)` touch cleanly without overlap, and `subtract(requested, approved_lower)` returns the exact missing intervals:
+
+<p align="center">
+  <img src="docs/media/layer-order-rule.png" alt="Chainage layer-order enforcement diagram showing GSB approved 10+000-10+500 and 10+700-11+000 with missing 10+500-10+700 gap blocking WMM with 409 LAYER_ORDER" width="100%" />
+</p>
+
+* **Checked at 3 gates:** creation (`POST /api/rfis`), submission (`POST /api/rfis/:id/submit`), **and** approval (`POST /api/rfis/:id/decide`).
+* **Why check at decision time too?** Under Variant B, if `GSB` is revoked while a `WMM` request is already `inspected` in the queue, approving `WMM` is still refused (`409 LAYER_ORDER`) so an upper approval can never outlive its base.
+
+### Rule 3, 4 & 7 — State Machine, Partial Split (`R2`) & Variant B Revocation
+
+<p align="center">
+  <img src="docs/media/partial-split-and-revocation.jpg" alt="Partial approval splitting 10+000-10+500 into 0.300 km approved and R2 draft, alongside Variant B DBM revocation flagging upper BC at risk" width="100%" />
+</p>
+
+```mermaid
+stateDiagram-v2
+    [*] --> Draft : Contractor creates (layer order + overlap checked)
+    Draft --> Submitted : Contractor submits (rules re-checked)
+    Submitted --> Scheduled : Engineer schedules
+    Scheduled --> Inspected : Engineer records site inspection
+    Inspected --> Approved : Engineer approves full stretch
+    Inspected --> PartlyApproved : Engineer approves sub-range (creates R2 Draft for remainder)
+    Inspected --> Rejected : Engineer rejects with reason
+    Rejected --> Draft : Contractor raises revision R(n+1)
+    Approved --> PartlyApproved : Variant B partial revocation
+    Approved --> Revoked : Variant B full revocation (flags upper layers at risk)
+    PartlyApproved --> Revoked : Variant B revokes remaining approved stretch
 ```
-packages(id, code, name, start_m, end_m)
-layers(id, code, name, seq, color)                    -- Embankment(1) … BC(6)
-users(id, name, email, role, org, password_salt, password_hash, active)
-user_packages(user_id, package_id)                    -- engineer/contractor scope
-sessions(token, user_id, created_at, expires_at)
 
-rfis(id, code, package_id, layer_id, contractor_id, engineer_id,
-     from_m, to_m, description, status, revision_no, root_id, parent_id,
-     submitted_at, scheduled_at, inspected_at, decided_at,
-     rejection_reason, inspection_notes, at_risk, at_risk_reason,
-     created_at, updated_at, version)
+### Rule 6 — Two Engineers Acting Simultaneously (`BEGIN IMMEDIATE` + Optimistic `version`)
 
-rfi_segments(id, rfi_id, seq_index, from_m, to_m, status,
-             decided_at, engineer_id, reason, revoked_at, revoked_reason)
+```mermaid
+sequenceDiagram
+    autonumber
+    participant E1 as Engineer 1 (Browser A)
+    participant E2 as Engineer 2 (Browser B)
+    participant API as Express /api/rfis/:id/decide
+    participant DB as SQLite (BEGIN IMMEDIATE)
 
-rfi_evidence(id, rfi_id, filename, mime, bytes, data, uploaded_by, created_at)
-                                                       -- site photos; bytes in-row, validated by signature
-
-plan_entries(id, package_id, layer_id, month, km)      -- monthly plan, unique per layer+month
-audit_log(id, at, actor_id, actor_name, actor_role, entity, entity_id,
-          action, field, old_value, new_value, detail) -- append-only (DB triggers)
+    Note over E1,E2: Both engineers load PKG-1/EMBANKMENT/0004 (version = 4)
+    par Concurrent HTTP POST at the exact same millisecond
+        E1->>API: POST decide=approved, version=4
+        E2->>API: POST decide=rejected, version=4
+    end
+    API->>DB: Acquire immediate write lock (Engineer 1 arrives first)
+    DB-->>API: UPDATE rfis SET status='approved', version=5 WHERE id=? AND version=4 -> 1 row changed
+    API-->>E1: 200 OK (Approved, version=5)
+    API->>DB: Engineer 2 checks version=4 !== 5 (or 0 rows changed)
+    API-->>E2: 409 CONCURRENT_UPDATE ("Another engineer already acted on this RFI")
 ```
 
-Why segments instead of a status on the RFI: a partial approval produces several stretches on one RFI, and a
-revocation can split an approved stretch into three. Making the stretch the unit keeps range maths and
-progress exact, and lets the strip view be a direct projection of the table.
+---
 
-`rfis.version` is the optimistic-concurrency token; every state change is
-`UPDATE … WHERE id = ? AND version = ?`, so a second actor matching zero rows gets `409 CONCURRENT_UPDATE`.
+## 5. Photo-Paired Panel & Field Walkthrough
+
+Follow this exact sequence in the UI (or let our automated HTTP panel test run it) to verify every requirement end-to-end with the seeded field data:
+
+| Stage & Site Evidence | Live Field & Panel Walkthrough |
+| :---: | :--- |
+| <img src="web/public/img/subgrade-survey.jpg" alt="Highway subgrade compaction and surveyor total station" width="320" /><br/><sub>`PKG-1/SUBGRADE/0003` · Total station check</sub> | **1. Contractor & Engineer Inspection Queue**<br/>Sign in as **Kabir Menon** (`engineer1@rodic.in`). Open `PKG-1/SUBGRADE/0003` (`11+200–12+000`, `Inspected`) to review the surveyor total-station evidence, inspect the 5-step lifecycle stepper, and approve or reject directly. Notice `PKG-1/EMBANKMENT/0003` is flagged **`77+ h overdue`** (`> 48 h` SLA). |
+| <img src="web/public/img/gsb-compaction.jpg" alt="Compacted GSB layer with straightedge and nuclear density gauge" width="320" /><br/><sub>`PKG-1/GSB/0005/R2` · Straightedge & NDG check</sub> | **2. Exact Layer-Order Gap Refusal (`409 LAYER_ORDER`)**<br/>Sign in as **Vikram Shetty** (`contractor1@bharatinfra.example`) → **New RFI** → select **4. WMM** → enter `10+000` to `11+000`. The modal's live Base-Layer Clearance preview spots the `10+500–10+700` gap immediately; clicking **Create draft** proves the server refuses it with **`GSB not approved on 10+500 to 10+700`**. Change `To` to `10+500`, create, and **Submit for inspection**. |
+| <img src="web/public/img/roller.jpg" alt="Vibratory roller compacting highway base course" width="320" /><br/><sub>`PKG-1/WMM/0003` · Compaction verification</sub> | **3. Partial Approval Split (`0.300 km` + `R2`)**<br/>Switch back to **Kabir Menon** → open the submitted `WMM 10+000–10+500` RFI → **Schedule inspection** → **Record inspection** → **Partly approve** → set `10+000` to `10+300` (watch the **Live Split Preview** split into `+0.300 km` green and `0.200 km` rejected) → **Split and record**. WMM progress increases by **exactly `0.300 km`**, and `PKG-1/WMM/0004/R2` (`10+300–10+500`) opens automatically in `Draft`. |
+| <img src="web/public/img/core-testing.jpg" alt="Drilled DBM bituminous core sample beside vernier caliper and core rig" width="320" /><br/><sub>`PKG-1/DBM/0001` · Core test DBM-114 evidence</sub> | **4. Variant B — Lab Failure Revocation & Upper-Layer Flagging**<br/>Open **Strip & 3D Twin** (`2`) and toggle **3D Corridor Twin** or zoom `0–6 km`. `PKG-1/DBM/0001` (`0+500–1+000`) renders hatched crimson (`revoked` after core test `DBM-114` failed at `96.1%`), dropping DBM from `3.00` to `2.50 km` and flagging `PKG-1/BC/0001` above it **`at risk`**. Scrub the **As on** date bar back `-30d` to watch DBM restore to `3.00 km` before the revocation! |
+| <img src="web/public/img/paving-night.jpg" alt="Night bituminous wearing course paving operation" width="320" /><br/><sub>`PKG-1/BC/0002` · Night BC paving evidence</sub> | **5. Magic-Byte Photo Evidence & Two-Browser Race**<br/>Site photos (`JPEG`, `PNG`, `WebP`, max `2.5 MB`, 8 per RFI) are validated by file-header magic bytes (`415 EVIDENCE_TYPE` if renamed), scoped strictly to the RFI audience, and locked forever once an approval is recorded (`409 EVIDENCE_LOCKED`). Opening an inspected RFI in two tabs and approving in both yields one `200 OK` and one `409 CONCURRENT_UPDATE`. |
 
 ---
 
-## 5. Rules the server enforces
+## 6. System Architecture & Data Model
 
-1. **State machine** — `Draft → Submitted → Scheduled → Inspected → Approved | Partly approved | Rejected`.
-   Only the listed role may fire each transition; anything else returns `409 ILLEGAL_TRANSITION` with the
-   current status named. A rejected RFI is corrected by raising revision `R(n+1)` of the same number
-   (`PKG-1/GSB/0005/R2`).
-2. **Layer order on chainage** — for layer *N* over `[from, to)`, layer *N−1* must be approved over the whole
-   range. The refusal names the missing stretches: `409 LAYER_ORDER — GSB not approved on 10+500 to 10+700`,
-   with the gaps in `details.gaps`. Embankment has no lower layer.
-3. **No overlaps** — two open or approved RFIs of the same layer may not overlap; the refusal names the RFI
-   that already covers the ground.
-4. **Partial approval** — the engineer approves a sub-range; the approved part stays on the RFI, the rejected
-   remainder is returned as the next revision in `draft` for the contractor to correct.
-5. **Progress from approvals only** — km done is the union of approved stretches; pending, rejected and
-   revoked stretches contribute nothing.
-6. **Two engineers at once** — the guarded `version` update plus `BEGIN IMMEDIATE` means exactly one decision
-   succeeds; the other is told the RFI changed, and the database holds one decision.
-7. **Variant B: revocation** — revoking `0+500–1+000` of an approved DBM RFI splits the segment, drops DBM
-   progress by exactly 0.5 km, flags every upper-layer RFI overlapping that stretch `at_risk` with the lab
-   reason, and makes future BC requests there fail rule 2 until DBM is re-approved.
-8. **Stuck work** — the dashboard lists (a) stretches approved more than 30 days ago with no upper-layer work
-   started, and (b) RFIs waiting more than 48 hours for inspection.
-9. **Audit trail** — every change writes who, what, field, old value, new value and when. `audit_log` is
-   protected by `BEFORE UPDATE`/`BEFORE DELETE` triggers that raise `ABORT`, so no code path or manual query
-   can rewrite history.
-10. **An approval never outlives its base** — the layer rule is checked again at *decision* time, not only at
-    creation. If GSB was revoked while a WMM request sat in the queue, approving it returns
-    `409 LAYER_ORDER` naming the gap; the engineer can still reject it honestly. This is the case the panel
-    asks about after seeing variant B.
-11. **Statuses tell the truth after a revocation** — revoking part of an approved RFI demotes it to
-    `partly_approved`; revoking all of it makes it `revoked` (badge: "Approval revoked"). The register filter,
-    the strip and the audit all read that status, so it may not keep claiming "Approved".
-12. **At risk is reversible** — when the base layer is approved again over flagged ground, `at_risk` clears
-    itself and the clearing is audited (`at_risk_cleared`). A flag that could never clear would be ignored
-    within a week.
-13. **Package scope on writes** — a contractor may only raise or edit RFIs inside packages they are assigned
-    to (`403 FORBIDDEN_PACKAGE`), not merely on RFIs they own. Otherwise a known package id would be enough to
-    occupy another contractor's chainage.
-14. **Site evidence** — photos attach to an RFI as JPEG/PNG/WebP up to 2.5 MB, eight per RFI. The declared
-    MIME type is checked against the file's first bytes, so a renamed file is refused (`415 EVIDENCE_TYPE`).
-    Evidence **locks once an approval exists** (`409 EVIDENCE_LOCKED`): if a photo later contradicts approved
-    work the answer is a revocation, not a quiet upload. Photos are readable only by people who can see the
-    RFI, removals are possible only on a draft and only by the uploader, and both actions are audited.
+<p align="center">
+  <img src="docs/media/architecture-blueprint.jpg" alt="RoadWatch 4-tier architecture diagram: React SPA, Express + Zod Gateway, Domain Engine, SQLite WAL Storage" width="100%" />
+</p>
+
+### Request Flow & Separation of Concerns
+
+```mermaid
+flowchart LR
+    UI["React 18 SPA<br/>(Register · 2D Strip · 3D Twin · Charts)"] -->|JSON / Binary Photo| GW["Express Router + Zod<br/>(Origin Guard · HttpOnly Cookie · Role Scope)"]
+    GW -->|Command| DOM["domain.js<br/>(Chainage Algebra · State Machine · Version Lock)"]
+    DOM -->|BEGIN IMMEDIATE| DB[("SQLite WAL<br/>rfi_segments · audit_log ABORT Triggers")]
+    DB -->|Read Models| REP["reporting.js & pdf.js<br/>(Progress Union · asOf Time-Travel · PDF 1.4 · CSV)"]
+    REP --> UI
+```
+
+### Repository Layout
+
+```text
+├── Dockerfile & docker-compose.yml   # One-command containerized deployment (:3000 + persistent volume)
+├── .github/workflows/ci.yml          # Linux + Windows × Node 22 & 24 build, 41 tests & boot smoke check
+├── docs/media/                       # Technical infographics & architecture diagrams
+├── server/
+│   ├── index.js                      # Express bootstrap, security headers, health check, static SPA & EADDRINUSE handler
+│   ├── api.js                        # Scoped REST endpoints, Zod schemas, Origin CSRF guard, PDF/CSV/photo routes
+│   ├── db.js                         # SQLite WAL setup, prepared-stmt cache, BEGIN IMMEDIATE, append-only audit triggers
+│   ├── seed.js                       # Deterministic NH-48 demo project + panel scenario + seeded site photography
+│   └── lib/
+│       ├── chainage.js               # Pure integer-metre interval algebra (parse, fmt, union, subtract, covers)
+│       ├── domain.js                 # State machine, layer order, overlap rules, partial split, Variant B revocation
+│       ├── reporting.js              # Approval-derived progress, strip view, dashboard S-curve, asOf time-travel, CSV
+│       ├── pdf.js                    # Zero-dependency PDF 1.4 generator for Weekly Package Progress Reports
+│       ├── evidence.js               # Magic-byte image verification, size/count caps, approval locking
+│       └── auth.js                   # scrypt salted hashing, HttpOnly cookie sessions, login lockout throttling
+├── tests/                            # 41 automated tests (in-memory SQLite rules + live HTTP contract process)
+└── web/
+    ├── public/img/                   # Dual-theme daylight & night engineering photography
+    └── src/
+        ├── components/
+        │   ├── highway-3d.jsx        # Interactive 3D isometric 6-layer corridor twin (orbit, explode, laser slice)
+        │   ├── command-palette.jsx   # Ctrl/Cmd+K instant search across RFIs, chainage & actions
+        │   └── rfi-detail.jsx        # 5-step stepper, live dual-range partial splitter, evidence gallery & audit log
+        └── pages/                    # login, register (live base-clearance preview), strip (+ PNG export), dashboard, admin
+```
+
+### Relational Schema (`rfi_segments` as Unit of Truth)
+
+```mermaid
+erDiagram
+    USERS ||--o{ USER_PACKAGES : assigned
+    PACKAGES ||--o{ USER_PACKAGES : scopes
+    PACKAGES ||--o{ RFIS : contains
+    LAYERS ||--o{ RFIS : classifies
+    USERS ||--o{ RFIS : raises_or_inspects
+    RFIS ||--o{ RFI_SEGMENTS : owns_stretches
+    RFIS ||--o{ RFI_EVIDENCE : attaches_photos
+    PACKAGES ||--o{ PLAN_ENTRIES : schedules
+    LAYERS ||--o{ PLAN_ENTRIES : targets
+
+    RFIS {
+        text id PK
+        text code UK
+        int from_m
+        int to_m
+        text status
+        int revision_no
+        text root_id
+        text parent_id
+        int at_risk
+        int version "Optimistic concurrency token"
+    }
+    RFI_SEGMENTS {
+        text id PK
+        text rfi_id FK
+        int from_m
+        int to_m
+        text status "pending | approved | rejected | revoked"
+        text decided_at "Preserved original approval timestamp"
+        text revoked_at "Variant B revocation timestamp"
+    }
+    AUDIT_LOG {
+        int id PK
+        text at
+        text actor_name
+        text action
+        text old_value
+        text new_value "Protected by BEFORE UPDATE/DELETE ABORT triggers"
+    }
+```
 
 ---
 
-## 6. Assumptions
+## 7. Stretch Capabilities & Senior UI Craft
 
-* **20 km packages, six layers.** Packages are seeded 0+000–20+000; lengths are computed from the package
-  bounds rather than hard-coded, so another length works if added by an admin.
-* **Half-open intervals.** An approved `10+000–10+500` ends at 10+500, so `10+500–11+000` is adjacent, not
-  overlapping.
-* **Chainage never reverses.** Variant C (realignment, chainage jumping back) is out of scope; the range maths
-  assumes increasing chainage, which keeps lengths and overlaps exact.
-* **Roles.** Contractors own their RFIs; engineers act within their assigned packages; managers read and own
-  the monthly plan; admins manage people and packages. Admin/manager are read-only on RFI decisions.
-* **Progress** is per package and layer, not per carriageway — the data model has one chainage axis.
-* **One process.** SQLite in WAL mode with immediate transactions is correct for one server process (the
-  assignment's "two copies of the server" concern belongs to Assignment 2). The version guard is still the
-  hard concurrency rule and works across processes.
-* **Evidence is photos only.** JPEG, PNG and WebP, 2.5 MB each, eight per RFI — enough for a site record
-  without turning SQLite into a media store. Documents, PDFs and video are out of scope, as is any image
-  processing: no resizing, no EXIF stripping, no thumbnails, so the bytes stored are the bytes served.
-* **Evidence is visible to the RFI's audience, not the whole project.** Contractors see their own photos,
-  engineers see their packages, managers and admins see everything — the same scope as the RFI read model.
-* **Plan** is km per layer per month; cumulative planned km is interpolated linearly inside a month, which is
-  how "days behind" is computed.
+All three Assignment 4 stretch goals are implemented end-to-end with zero brittle external dependencies:
+
+1. **Historical Time-Travel (`km done as on any past date`)**:
+   * Backend `?asOf=YYYY-MM-DD` on `/api/progress`, `/api/strip`, `/api/dashboard`, and `/api/reports/weekly.pdf`.
+   * Because `rfi_segments` preserves the original approval timestamp (`decided_at`) separately from `revoked_at`, scrubbing back `-30d` on `PKG-1` accurately restores DBM progress to **`3.00 km`** before the core-test revocation happened.
+2. **Weekly Progress PDF per Package (`GET /api/reports/weekly.pdf`)**:
+   * Built by [`server/lib/pdf.js`](server/lib/pdf.js) in pure Node (`%PDF-1.4`) with vector KPI cards, layer progress bars, schedule variance, overdue & idle stretch alerts, and recent audit rows — ready in one click on the Progress Dashboard.
+3. **Strip View PNG Export & CSV Register Export**:
+   * **2x Retina PNG download** directly from Strip View's toolbar, alongside RFC-4180 CSV export (`/api/rfis/export.csv`) with UTF-8 BOM for clean Excel opening.
+4. **Dual-Theme Harmony (`Obsidian Telemetry` + `Studio Contrast`) & Keyboard Speed**:
+   * Press **`T`** to toggle between deep graphite-and-amber Dark mode and high-contrast Obsidian-Rail + Pure-White Light mode (even switching hero/banner photography from night paving to golden daylight!).
+   * Press **`1`–`4`** to jump between views and **`Ctrl+K` / `⌘K`** for the quick-jump Command Palette.
 
 ---
 
-## 7. Tests
+## 8. API Reference & Security Posture
+
+All routes sit under `/api`, validate every body/query with `zod`, scope reads and writes server-side (`actorScope`, `canSeeRfi`, `assertPackageAccess`), enforce same-origin checks on cookie-authenticated mutations, and return structured errors such as `{ "error": "GSB not approved on 10+500 to 10+700", "code": "LAYER_ORDER", "details": { "gaps": [...] } }`.
+
+<details>
+<summary><strong>Full REST API Endpoint Table (21 routes)</strong></summary>
+
+| Method | Path | Scope / Role | Purpose |
+| --- | --- | --- | --- |
+| `GET` | `/api/health` | Public | Server liveness, DB counts (`no-store`) |
+| `POST` | `/api/auth/login` | Public (throttled) | Verify `scrypt` password, issue `HttpOnly`, `SameSite=Lax` `sid` cookie |
+| `POST` | `/api/auth/logout` | Any signed-in user | Revoke session row and clear cookie |
+| `GET` | `/api/me`, `/api/meta`, `/api/demo-accounts` | Scoped / Public (`DEMO_MODE`) | Current user, packages, layers, personnel |
+| `GET` | `/api/rfis?packageId&layerId&status&overdue&atRisk&q` | Scoped by role/package | Filtered RFI register |
+| `GET` | `/api/rfis/export.csv` | Scoped by role/package | RFC-4180 CSV register export with UTF-8 BOM |
+| `GET` | `/api/rfis/:id` | `canSeeRfi` | Full RFI detail, segments, revisions, evidence metadata, audit log |
+| `POST` | `/api/rfis` | Assigned contractor | Raise draft RFI (enforces package bounds, layer order, no overlap) |
+| `PATCH` | `/api/rfis/:id` | Owner (`draft` only) | Update draft range/description |
+| `POST` | `/api/rfis/:id/submit` | Owner (`draft` → `submitted`) | Re-checks layer order & overlaps at submit time |
+| `POST` | `/api/rfis/:id/schedule` | Assigned engineer | `submitted` → `scheduled` |
+| `POST` | `/api/rfis/:id/inspect` | Assigned engineer | `scheduled` → `inspected` (with site inspection notes) |
+| `POST` | `/api/rfis/:id/decide` | Assigned engineer (`+ version`) | `approved`, `partial` (splits into `R(n+1)`), or `rejected` |
+| `POST` | `/api/rfis/:id/resubmit` | Owner | Create revision `R(n+1)` draft after rejection/revocation |
+| `POST` | `/api/rfis/:id/revoke` | Assigned engineer | Variant B revocation, drops progress, flags upper layers `at_risk` |
+| `POST` | `/api/rfis/:id/evidence` | `canSeeRfi` (until approved) | Raw binary photo upload (`JPEG`/`PNG`/`WebP`, magic-byte verified, max 2.5 MB) |
+| `GET` / `DELETE` | `/api/evidence/:id` | Scoped / Uploader (`draft`) | Serve photo (`private` cache) or remove from unsubmitted draft |
+| `GET` | `/api/progress`, `/api/strip`, `/api/dashboard` | Assigned package scope | Read models with optional `?asOf=YYYY-MM-DD` time-travel |
+| `GET` | `/api/reports/weekly.pdf` | Assigned package scope | Pure-Node PDF 1.4 executive weekly progress report |
+| `GET` / `PUT` | `/api/plan` | Manager / Admin (`PUT`) | Read or replace monthly planned km per layer |
+| `GET` / `POST` | `/api/admin/audit`, `/admin/users`, `/admin/packages` | Admin / Manager (read) | Immutable audit log viewer, user provisioning, package creation |
+
+</details>
+
+### Security & Integrity Controls
+
+* **`scrypt` passwords** with per-user 16-byte random salts + constant-time `timingSafeEqual` comparison, plus brute-force login throttling (`429 RATE_LIMITED` after 6 failures).
+* **Authorization at the API boundary**: contractors cannot read another firm's RFIs or occupy another contractor's package (`403 FORBIDDEN_PACKAGE`); engineers cannot access unassigned packages; managers/admins are read-only on inspection decisions.
+* **Cross-origin guard**: browser mutations with mismatched `Origin` headers are refused (`403 BAD_ORIGIN`), paired with `SameSite=Lax` + `HttpOnly` cookies.
+* **Append-only audit triggers**: `UPDATE` and `DELETE` on `audit_log` are aborted inside SQLite itself (`RAISE(ABORT)`).
+
+---
+
+## 9. Automated Test Suite (41 Tests) & CI
 
 ```bash
 npm test
 ```
 
-**35 tests, no test framework** — `node:test` with in-memory SQLite for the rules, plus a throwaway server
-process on a real port for the HTTP envelope.
+All **41 tests** run natively with zero external test frameworks (`node --test`) across an in-memory SQLite domain suite (`27` tests) and a real spawned HTTP contract server (`14` tests), verified across **Ubuntu & Windows** on **Node 22.x & 24.x** in [`.github/workflows/ci.yml`](.github/workflows/ci.yml):
 
-### Domain suite — `chainage.test.js`, `workflow.test.js`, `invariants.test.js`, `evidence.test.js` (24 tests)
-
-* **Chainage algebra** — parsing `12+300`, formatting, union with overlaps, `subtract` naming exactly the
-  holes, three-hole subtraction, full cover, over-lapping covers counted once.
-* **Layer order** — WMM over a GSB gap is refused with `GSB not approved on 10+500 to 10+700`; filling the gap
-  makes the same request valid.
-* **Overlap** — a second open RFI on the same layer and range is refused; adjacent chainage is accepted.
-* **Partial approval** — approving `10+000–10+300` of `10+000–10+500` records exactly **0.300 km**, opens
-  revision `PKG-1/WMM/0001/R2` covering `10+300–10+500`, and refuses a duplicate revision.
-* **State machine and roles** — skipping `Scheduled`, deciding an un-inspected RFI, an engineer submitting,
-  a contractor resubmitting someone else's RFI.
-* **Concurrency** — two engineers decide the same inspected RFI; only one decision exists afterwards.
-* **Revocation (variant B)** — DBM drops from 2.0 to 1.5 km, the BC RFI above is flagged with the reason, a
-  new BC request on the revoked stretch fails the layer rule, and the strip shows a `revoked` segment.
-* **Audit immutability** — `UPDATE`/`DELETE` on `audit_log` abort with `append-only`.
-* **Strip view** — adjacent approvals merge into 2.5 km and the rest of the package is reported as not started.
-* **Base revoked under a waiting RFI** — approving it afterwards is refused with the exact gap; rejecting still
-  works and progress stays at zero.
-* **Revocation demotes the RFI** — 2.0 km approved, revoke 0.5 km → status `partly_approved` and 1.5 km; revoke
-  the rest → status `revoked` and 0 km, with the demotion in the audit trail.
-* **At-risk clears** — re-approving the base flips `at_risk` back to 0, writes `at_risk_cleared`, and the
-  stretch is still counted once.
-
-### HTTP contract suite — `api.test.js` (11 tests)
-
-Spawns the real `server/index.js` on a random port with a temporary database and talks to it over `fetch`,
-because "the UI hides the button" is not a security control:
-
-| check | expected |
-| --- | --- |
-| `/api/rfis`, `/api/meta`, `/api/dashboard` with no cookie | `401 UNAUTHENTICATED`, JSON, `no-store` |
-| login from `origin: https://evil.example` | `403 BAD_ORIGIN` |
-| wrong password | `401 BAD_CREDENTIALS`, no cookie, no stack trace |
-| engineer login | `200`, HttpOnly + SameSite=Lax cookie, only assigned packages |
-| contractor `PUT /api/plan` | `403 FORBIDDEN_ROLE` |
-| engineer reads a package they are not on | `403 FORBIDDEN_PACKAGE` |
-| contractor raises an RFI in another package | `403 FORBIDDEN_PACKAGE` |
-| malformed body | `400 VALIDATION` naming the field |
-| `/strip` vs `/api/does-not-exist` | HTML shell vs JSON `401` |
-
-`.github/workflows/ci.yml` runs both suites, the UI build and a boot smoke test on Ubuntu and Windows,
-Node 22 and 24 — the two platform defects found while auditing this (a Windows `EBUSY` on re-seed and the
-Node 24 test-glob change) are exactly what a single-OS CI would have missed.
+* **Domain & Chainage Suite (27 tests — `chainage.test.js`, `workflow.test.js`, `invariants.test.js`, `evidence.test.js`)**:
+  * Parsing (`12+300`, `0+050`, plain metres), formatting, overlap-once `union`, multi-hole `subtract`.
+  * Layer-order refusal (`409 LAYER_ORDER` naming `10+500 to 10+700`), gap fill acceptance, same-layer overlap refusal vs. adjacent stretch acceptance.
+  * Partial approval splitting `10+000–10+500` → `0.300 km` approved + `PKG-1/WMM/0001/R2` draft for `10+300–10+500`.
+  * State machine role/order guards, contractor isolation, Variant B revocation demoting RFI status, dropping progress, flagging upper layers `at risk`, re-checking base approval at decision time, and clearing `at_risk` on re-approval.
+  * Site photo magic-byte validation (`JPEG`/`PNG`/`WebP` vs renamed HTML), 2.5 MB cap, draft-only removal, approval locking, and SQLite `RAISE(ABORT)` audit immutability.
+  * Stretch verification: draft strip parity (`draft` never inflates `underInspectionKm`), `asOf` pre-revocation historical restoration, and valid `%PDF-1.4` binary generation.
+* **Live HTTP Contract Suite (14 tests — `api.test.js`)**:
+  * Health endpoint, `401 UNAUTHENTICATED` JSON contracts, `403 BAD_ORIGIN` CSRF guard, `401` credential hiding, scoped cookies, `403 FORBIDDEN_ROLE` & `403 FORBIDDEN_PACKAGE`, `400 VALIDATION`, live photo upload/retrieval isolation, SPA HTML vs JSON 404 routing, live `?asOf=` / `/api/reports/weekly.pdf` / `/api/rfis/export.csv`, **simultaneous `Promise.all` two-engineer race (`200` vs `409`)**, and full end-to-end HTTP panel scenario.
 
 ---
 
-## 8. The panel's scenario, reproducible in the UI
+## 10. Design Decisions & Assumptions
 
-The seed contains exactly the tested situation.
-
-1. Sign in as **Vikram Shetty** (`contractor1@bharatinfra.example`) → **New RFI** → **WMM**, from `10+000`,
-   to `11+000`. The server refuses: **"GSB not approved on 10+500 to 10+700"** and the form lists the gap.
-   (GSB *is* approved on `10+000–10+500` and `10+700–11+000`, seeded on purpose.)
-2. Change the range to `10+000–10+500`, create, and **Submit for inspection**.
-3. Sign in as **Kabir Menon** (`engineer1@rodic.in`) → open the RFI → **Schedule inspection** →
-   **Record inspection** → **Partly approve** `10+000–10+300` with a reason.
-   WMM progress becomes **0.300 km** and revision `R2` appears in `draft` for the rejected `10+300–10+500`.
-4. Open two browsers on the same inspected RFI and decide in both: the second gets
-   **"Another engineer already acted on this RFI"** (409) and only one decision is stored.
-5. Open **Strip view** to see the GSB gap, the partial WMM stretch and the revoked DBM stretch.
-6. Open the DBM RFI (`PKG-1/DBM/0001`) → **Revoke approval** `0+500–1+000` with a lab reason: DBM progress
-   drops, BC above is flagged **at risk**, and the strip shows the revoked stretch hatched.
-
-Seed facts for orientation: GSB 11.200 km approved with a 200 m gap at 10+500–10+700; WMM 6.000 km approved
-and one rejected revision; DBM 2.500 km approved with 0.500 km revoked (BC flagged); BC 1.000 km approved;
-one inspection waiting more than 48 h; one stretch idle for 40 days.
-
----
-
-## 9. API
-
-All routes are under `/api`, JSON, cookie session (`sid`, HttpOnly, SameSite=Lax). Mutations from another
-origin are refused; login is throttled after 6 failures.
-
-| method | path | role | purpose |
-| --- | --- | --- | --- |
-| POST | `/auth/login` | — | sign in, sets the session cookie |
-| POST | `/auth/logout` | any | clear the session |
-| GET | `/me`, `/meta`, `/demo-accounts` | any | identity, packages, layers, people |
-| GET | `/rfis?packageId&layerId&status&overdue&atRisk&q` | scoped | register |
-| GET | `/rfis/:id` | scoped | detail, segments, revisions, audit |
-| POST | `/rfis` | contractor | raise a draft (layer rule + overlap checked) |
-| PATCH | `/rfis/:id` | owner | edit a draft |
-| POST | `/rfis/:id/submit` | owner | draft → submitted (rules re-checked) |
-| POST | `/rfis/:id/schedule` | engineer | submitted → scheduled |
-| POST | `/rfis/:id/inspect` | engineer | scheduled → inspected |
-| POST | `/rfis/:id/decide` | engineer | approved / partial / rejected (+ `version`) |
-| POST | `/rfis/:id/resubmit` | owner | open revision `R(n+1)` |
-| POST | `/rfis/:id/revoke` | engineer | variant B revocation + at-risk flagging |
-| POST | `/rfis/:id/evidence` | scoped | attach a site photo (raw bytes, `x-filename`, max 2.5 MB) |
-| GET | `/evidence/:id` | scoped | the photo itself (`private` caching, 401 when signed out) |
-| DELETE | `/evidence/:id` | uploader/admin | remove a photo from a draft |
-| GET | `/progress`, `/strip`, `/dashboard` | scoped | read models |
-| GET/PUT | `/plan` | manager/admin (PUT) | monthly plan for a package |
-| GET | `/admin/audit` | admin/manager | append-only audit trail |
-| POST | `/admin/users`, `/admin/packages` | admin | set up people and packages |
-
-Errors always look like `{ "error": "GSB not approved on 10+500 to 10+700", "code": "LAYER_ORDER",
-"details": { "gaps": [...] } }` so the UI can point at the exact stretch.
-
----
-
-## 10. Security and robustness notes
-
-* Passwords are `scrypt` hashes with a per-user salt; the plain password is never stored or logged.
-* Sessions are random 32-byte tokens in an HttpOnly, SameSite=Lax cookie; expiry is checked on every request.
-* Every RFI read goes through a role scope — a contractor's query is filtered by `contractor_id`, an engineer's
-  by `user_packages`; detail reads are checked again server-side (`canSeeRfi`), and every write asserts package
-  access (`assertPackageAccess`) before it touches chainage.
-* The server binds to `127.0.0.1` by default, and `PORT=0` falls back to 3000 instead of binding an ephemeral
-  port nobody can reach.
-* Requests are logged one line each (`method path status ms`) so a demo or a stuck iframe can be followed in
-  the terminal.
-* All SQL is parameterised; every request body is validated with zod.
-* Cross-origin mutations are rejected, so a hostile page cannot ride a signed-in session.
-* `audit_log` is append-only at the database level, not just by convention.
-* The dashboard tolerates missing plans (`daysBehind = null`) instead of inventing a number.
-
-### Known limits
-
-No file uploads (the assignment's photo evidence is modelled as metadata only), no email/SMS notifications,
-no curing-time variant, and no per-carriageway chainage. The plan editor replaces a package's plan in one
-transaction; there is no plan history beyond the audit entry.
-
----
-
-## 11. Design decisions and the trade-offs behind them
-
-Every one of these was a fork in the road. The cost of each choice is stated, because a reviewer is better
-served by a system that knows its own weaknesses than by one that claims none.
-
-| decision | why | what it costs |
+| Decision | Why We Chose It | Known Trade-Off |
 | --- | --- | --- |
-| **Progress derived, never stored** | A stored `approved_km` column drifts the first time an approval is revoked, and variant B is *about* revocation. Deriving it means a revocation is one row and the number is never stale. | Every dashboard read recomputes a union; trivial at 6 layers × 20 km, would need caching at 500 km. |
-| **The segment, not the RFI, is the unit of truth** | Partial approval and revocation both split a stretch into pieces with different statuses. One RFI carrying several stretches is what makes 0.300 km exact. | Two tables must stay consistent; every write goes through `begin/decide/revoke` helpers rather than raw updates. |
-| **Optimistic concurrency (`version` + `BEGIN IMMEDIATE`)** | The alternative — locking a row while an engineer reads a form — holds a write lock across human thinking time. The guard turns the race into a clear `409` and keeps transactions milliseconds long. | The client must send the version it read; a stale tab gets a conflict instead of a silent overwrite (which is the point). |
-| **SQLite via `node:sqlite`** | A reviewer must be able to run this on any laptop with no Docker, no service, no native build. SQLite still gives real transactions and real `ABORT` triggers. | One writer at a time. Fine for one server process; the README says so instead of pretending otherwise. |
-| **Append-only audit enforced by triggers** | "We only ever insert" is a comment; `RAISE(ABORT)` is a guarantee. The test proves `UPDATE`/`DELETE` fail. | A legitimate correction must be written as a new row, which is the correct audit behaviour anyway. |
-| **SameSite cookie + origin check instead of CSRF tokens** | Fewer moving parts, no token plumbing in the SPA, and it stops the attacks a token would. | A request with no `Origin` header (curl, server-to-server) is allowed through; documented, not hidden. |
-| **No ORM, explicit SQL** | The chainage algebra is the interesting part; hiding it behind an ORM would obscure the one thing worth reading. | More SQL to maintain, and every query is hand-parameterised. |
-| **Rules in `domain.js`, UI as a client** | The UI can only *ask*; every refusal has to come from the same place a script would hit. That is why the panel can demo the rule from `curl`. | The UI repeats some validation for speed, and both copies must stay honest. |
+| **Segment-level truth (`rfi_segments`)** | Partial approvals and revocations both split stretches across distinct statuses. Modelling the segment makes `0.300 km` exact and the Strip View a direct projection. | All state changes flow through `domain.js` transactional helpers rather than raw `rfis` updates. |
+| **Progress derived, never stored** | Any cached `approved_km` column goes stale on Variant B revocation. Deriving via `coveredLength(union(approved))` guarantees single-source truth across Dashboard, Strip, and PDF. | O(segments) scan per read; instant at 20–100 km packages, would add materialized snapshots at >500 km. |
+| **SQLite WAL via `node:sqlite` + `BEGIN IMMEDIATE`** | Zero-install single-command run (`npm install && npm start`) on any reviewer machine while still enforcing real write locks and DB-level `ABORT` triggers. | Single-node writer concurrency; multi-node horizontal scaling would move to PostgreSQL (`SELECT ... FOR UPDATE`). |
+| **Pure-Node PDF 1.4 & High-DPI Canvas 3D Twin** | Keeps dependencies razor-lean (Express, React, Vite, Zod) and immune to headless WebGL/Chromium issues across Linux/Windows/Docker CI. | Custom 3D projection targets highway prism geometry rather than general arbitrary meshes. |
 
-Deliberate non-goals (not oversights): photo evidence, notifications, curing-time variant A, minimum stretch
-length variant D, per-carriageway chainage, and plan history beyond the audit row. Each is named in §6.
+### Assumptions & Scope Boundaries
+
+* Packages default to `0+000–20+000` across the 6 ordered road layers (`Embankment → Subgrade → GSB → WMM → DBM → BC`); admin-added packages of arbitrary lengths are supported automatically.
+* Intervals are strictly increasing and half-open `[fromM, toM)` along a single package chainage axis (Variant C realignment / reverse chainage and per-carriageway split tracking are out of scope).
+* Evidence accepts `JPEG`, `PNG`, and `WebP` site photos up to `2.5 MB` (8 per RFI) stored unmodified in-row; email/SMS alerts, curing-time Variant A, and minimum-length Variant D are out of scope.
 
 ---
 
-## 12. Configuration and troubleshooting
+## 11. Troubleshooting
 
-| variable | default | meaning |
-| --- | --- | --- |
-| `PORT` | `3000` | HTTP port. `0` or empty falls back to 3000 rather than an ephemeral port. |
-| `HOST` | `127.0.0.1` | Bind address. Set `0.0.0.0` only inside a container. |
-| `DB_PATH` | `data/roadwatch.db` | SQLite file; `:memory:` for tests. |
-| `DEMO_MODE` | `1` | `0` hides the one-click demo accounts (real deployments). |
-
-| symptom | fix |
+| Symptom | Fix |
 | --- | --- |
-| `EADDRINUSE` | Something is on 3000: `PORT=3100 npm start`. |
-| `Cannot find package 'express'` | `npm install` was skipped. |
-| `node:sqlite` not found | Node is older than 22.5; `node -v` and upgrade. |
-| UI looks stale after a rebuild | Hard refresh — asset filenames are hashed, the HTML shell is what caches. |
-| Want a clean demo | `npm run seed` (wipes and re-seeds), or delete `data/roadwatch.db*`. |
-| Tests fail to find `tests/` | Node 24 needs a glob, not a directory; `package.json` already uses `node --test "tests/**/*.test.js"`. |
+| `EADDRINUSE` on port `3000` | Stop the existing process holding `:3000`, or run `$env:PORT=3100; npm start` (PowerShell) / `PORT=3100 npm start` (bash). |
+| `node:sqlite` not found | Upgrade to **Node.js 22.5+** (`22.x` or `24.x`). |
+| UI looks stale after editing | Run `npm start` (or `npm run build`) so `web/dist` rebuilds before serving. |
+| Want a clean database reset | Run `npm run seed` (`--fresh` wipes tables safely in-process without Windows `EBUSY` unlink errors). |

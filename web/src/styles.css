@@ -363,3 +363,61 @@ table.data td .mono { font-variant-numeric: tabular-nums; }
   .sidebar-foot .user-card { display: none; }
   .demo-grid { grid-template-columns: 1fr; }
 }
+
+/* ---------------------------------------------------------- sortable heads */
+
+/* Padding/margin cancel out: the header looks identical but the click target is
+   ~21px tall instead of the 11px text box, which matters for touch and for
+   anyone aiming with a trackpad. */
+.sort-btn {
+  display: inline-flex; align-items: center; gap: 5px;
+  background: none; border: 0; padding: 5px 2px; margin: -5px -2px; cursor: pointer;
+  font: inherit; letter-spacing: inherit; text-transform: inherit; color: inherit; white-space: nowrap;
+}
+.sort-btn:hover, .sort-btn.is-active { color: var(--text); }
+.sort-arrow { font-size: 8px; opacity: 0.38; transition: opacity 0.15s, color 0.15s; }
+.sort-btn:hover .sort-arrow { opacity: 0.8; }
+.sort-btn.is-active .sort-arrow { opacity: 1; color: var(--brand); }
+
+/* A focusable row must look focusable: keyboard users get the same target as a click. */
+table.data tbody tr:focus-visible {
+  outline: 2px solid var(--brand); outline-offset: -2px;
+  background: linear-gradient(90deg, var(--brand-soft), transparent 60%);
+}
+
+/* -------------------------------------------------------------- skeletons */
+
+.skeleton-stack { display: flex; flex-direction: column; gap: 9px; }
+.skeleton {
+  height: 26px; border-radius: 8px;
+  background: linear-gradient(90deg, var(--surface-1) 25%, var(--surface-3) 50%, var(--surface-1) 75%);
+  background-size: 220% 100%;
+  animation: shimmer 1.25s linear infinite;
+}
+@keyframes shimmer { from { background-position: 140% 0; } to { background-position: -60% 0; } }
+
+/* ------------------------------------------------------- accessibility floor */
+
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after {
+    animation-duration: 0.001ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.001ms !important;
+    scroll-behavior: auto !important;
+  }
+}
+
+/* -------------------------------------------------------------- print brief */
+
+@media print {
+  :root { --bg: #ffffff; --card-bg: #ffffff; --text: #000000; --muted: #333333; --muted-2: #555555; --line: #cccccc; }
+  body { background: #ffffff !important; background-image: none !important; font-size: 11px; }
+  .sidebar, .topbar, .toasts, .overlay, .drawer, .cmd-modal, .cmd-trigger, .twin-wrap { display: none !important; }
+  .app { display: block !important; }
+  .page { padding: 0 !important; max-width: none !important; animation: none !important; }
+  .card, .kpi { box-shadow: none !important; border: 1px solid #cccccc !important; break-inside: avoid; page-break-inside: avoid; }
+  .card-head.media, .site-banner { min-height: auto !important; color: #000 !important; background: #fff !important; }
+  .card-head.media > img, .site-banner img, .site-banner::after { display: none !important; }
+  table.data th, table.data td { padding: 5px 6px !important; font-size: 10px !important; }
+  .hide-md, .hide-lg { display: table-cell !important; }
+}

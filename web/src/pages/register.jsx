@@ -52,6 +52,52 @@ const subtractRange = ([start, end], intervals) => {
   return gaps;
 };
 
+const SORTERS = {
+  code: (rfi) => rfi.code,
+  layer: (rfi) => rfi.layer_code ?? '',
+  chainage: (rfi) => rfi.from_m,
+  status: (rfi) => rfi.status,
+  age: (rfi) => (rfi.waitingHours === null ? -1 : rfi.waitingHours),
+  contractor: (rfi) => rfi.contractor_org ?? '',
+  engineer: (rfi) => rfi.engineer_name ?? '',
+  raised: (rfi) => rfi.created_at,
+};
+
+function sortRows(rows, sort) {
+  if (!sort) return rows;
+  const pick = SORTERS[sort.key] ?? SORTERS.raised;
+  const direction = sort.dir === 'asc' ? 1 : -1;
+  return [...rows].sort((left, right) => {
+    const a = pick(left);
+    const b = pick(right);
+    if (typeof a === 'number' && typeof b === 'number') return (a - b) * direction;
+    return String(a).localeCompare(String(b)) * direction;
+  });
+}
+
+/** A column header that sorts, and says so to a screen reader via aria-sort. */
+function SortHeader({ label, sortKey, sort, onSort, className, style }) {
+  const active = sort?.key === sortKey;
+  const nextDir = active && sort.dir === 'asc' ? 'desc' : 'asc';
+  return (
+    <th
+      className={className}
+      style={style}
+      aria-sort={active ? (sort.dir === 'asc' ? 'ascending' : 'descending') : 'none'}
+    >
+      <button
+        type="button"
+        className={`sort-btn${active ? ' is-active' : ''}`}
+        onClick={() => onSort({ key: sortKey, dir: nextDir })}
+        title={`Sort by ${label.toLowerCase()}`}
+      >
+        {label}
+        <span className="sort-arrow" aria-hidden="true">{active ? (sort.dir === 'asc' ? '▲' : '▼') : '↕'}</span>
+      </button>
+    </th>
+  );
+}
+
 const minimapTone = (status) => {
   if (status === 'approved' || status === 'partly_approved') return '#3cd99f';
   if (status === 'rejected' || status === 'revoked') return '#f45b69';
@@ -66,6 +112,7 @@ export default function Register({ ctx }) {
   const [q, setQ] = useState('');
   const [creating, setCreating] = useState(false);
   const [hoverRole, setHoverRole] = useState(null);
+  const [sort, setSort] = useState({ key: 'raised', dir: 'desc' });
 
   const list = useApi(
     () => api.rfis({
@@ -87,6 +134,7 @@ export default function Register({ ctx }) {
   );
 
   const rfis = list.data?.rfis ?? [];
+  const rows = useMemo(() => sortRows(rfis, sort), [rfis, sort]);
   const allRfis = summary.data?.rfis ?? rfis;
   const canRaise = ctx.user.role === 'contractor';
   const overdueCount = allRfis.filter((rfi) => rfi.waitingHours !== null && rfi.waitingHours > 48).length;
@@ -198,12 +246,16 @@ export default function Register({ ctx }) {
           <span className="notice"><Icon name="layers" size={13} /> position bar maps 0+000 → 20+000</span>
         </div>
 
-        {list.loading && <div className="card-body"><Loading label="Loading register" /></div>}
+        {list.loading && (
+          <div className="card-body skeleton-stack" aria-hidden="true">
+            {[0, 1, 2, 3, 4, 5].map((row) => <div className="skeleton" key={row} />)}
+          </div>
+        )}
         {list.error && <div className="card-body"><span className="error-text">{list.error.message}</span></div>}
 
         {!list.loading && !list.error && (
           <div className="table-wrap">
-            {rfis.length === 0 ? (
+            {rows.length === 0 ? (
               <EmptyState title="Nothing matches this filter" icon="file">
                 {canRaise ? 'Raise an RFI to start the inspection workflow.' : 'Try another status or layer.'}
               </EmptyState>
@@ -211,26 +263,36 @@ export default function Register({ ctx }) {
               <table className="data">
                 <thead>
                   <tr>
-                    <th>RFI &amp; Evidence</th>
-                    <th className="hide-md">Layer</th>
-                    <th>Chainage &amp; Position</th>
-                    <th>Status</th>
-                    <th>Age</th>
-                    <th className="hide-md">Contractor</th>
-                    <th className="hide-lg">Engineer</th>
-                    <th className="hide-md" style={{ textAlign: 'right' }}>Raised</th>
+                    <SortHeader label="RFI & Evidence" sortKey="code" sort={sort} onSort={setSort} />
+                    <SortHeader label="Layer" sortKey="layer" sort={sort} onSort={setSort} className="hide-md" />
+                    <SortHeader label="Chainage & Position" sortKey="chainage" sort={sort} onSort={setSort} />
+                    <SortHeader label="Status" sortKey="status" sort={sort} onSort={setSort} />
+                    <SortHeader label="Age" sortKey="age" sort={sort} onSort={setSort} />
+                    <SortHeader label="Contractor" sortKey="contractor" sort={sort} onSort={setSort} className="hide-md" />
+                    <SortHeader label="Engineer" sortKey="engineer" sort={sort} onSort={setSort} className="hide-lg" />
+                    <SortHeader label="Raised" sortKey="raised" sort={sort} onSort={setSort} className="hide-md" style={{ textAlign: 'right' }} />
                     <th style={{ textAlign: 'right' }}>Next step</th>
                   </tr>
                 </thead>
                 <tbody>
-                  {rfis.map((rfi) => {
+                  {rows.map((rfi) => {
                     const overdue = rfi.waitingHours !== null && rfi.waitingHours > 48;
                     const pStart = rfi.pkg_start_m ?? 0;
                     const pSpan = Math.max(1, (rfi.pkg_end_m ?? 20000) - pStart);
                     const mLeft = Math.max(0, Math.min(98, ((rfi.from_m - pStart) / pSpan) * 100));
                     const mWidth = Math.max(3, ((rfi.to_m - rfi.from_m) / pSpan) * 100);
                     return (
-                      <tr key={rfi.id} onClick={() => ctx.openRfi(rfi.id)}>
+                      <tr
+                        key={rfi.id}
+                        tabIndex={0}
+                        aria-label={`${rfi.code} ${rfi.range} ${rfi.status}`}
+                        onClick={() => ctx.openRfi(rfi.id)}
+                        onKeyDown={(event) => {
+                          if (event.key !== 'Enter' && event.key !== ' ') return;
+                          event.preventDefault();
+                          ctx.openRfi(rfi.id);
+                        }}
+                      >
                         <td>
                           <div className="row" style={{ gap: 10, flexWrap: 'nowrap' }}>
                             {rfi.thumb_id && (

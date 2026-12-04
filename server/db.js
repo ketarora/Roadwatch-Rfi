@@ -147,15 +147,43 @@ BEGIN
 END;
 `;
 
+/** Bumped whenever SCHEMA changes, and stamped into the file with PRAGMA user_version. */
+export const SCHEMA_VERSION = 1;
+
 /** Open (and migrate) the database. Pass ':memory:' for tests. */
 export function openDb(file = DEFAULT_DB_PATH) {
   if (file !== ':memory:') fs.mkdirSync(path.dirname(file), { recursive: true });
   const db = new DatabaseSync(file);
+  // WAL + NORMAL: one writer, many readers, and no fsync per commit. SQLite still
+  // survives a crash; only the last transaction could be lost, which the audit
+  // trail makes visible rather than silent.
   db.exec('PRAGMA journal_mode = WAL;');
+  db.exec('PRAGMA synchronous = NORMAL;');
   db.exec('PRAGMA foreign_keys = ON;');
   db.exec('PRAGMA busy_timeout = 5000;');
+  db.exec('PRAGMA cache_size = -16000;');
   db.exec(SCHEMA);
+  db.exec(`PRAGMA user_version = ${SCHEMA_VERSION};`);
   return db;
+}
+
+/**
+ * Readiness check: can this connection answer a query right now? Deliberately
+ * cheap - it runs on every container probe and must never hold a write lock.
+ */
+export function pingDb(db) {
+  const started = process.hrtime.bigint();
+  try {
+    const { n } = db.prepare('SELECT COUNT(*) AS n FROM layers').get();
+    return {
+      ok: true,
+      schemaVersion: db.prepare('PRAGMA user_version').get()?.user_version ?? 0,
+      layers: n,
+      ms: Number((Number(process.hrtime.bigint() - started) / 1e6).toFixed(1)),
+    };
+  } catch (error) {
+    return { ok: false, error: error?.message ?? 'database unavailable' };
+  }
 }
 
 /** Drop every table and re-apply the schema (used by `npm run seed`). */

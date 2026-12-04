@@ -15,6 +15,7 @@ import {
 import { buildWeeklyReportPdf } from './lib/pdf.js';
 import { parseChainage } from './lib/chainage.js';
 import { addEvidence, evidenceFile, removeEvidence } from './lib/evidence.js';
+import { handshake } from './lib/http.js';
 
 const COOKIE = 'sid';
 
@@ -26,24 +27,6 @@ const chainage = z.union([z.string(), z.number()]).transform((value, ctx) => {
   }
   return metres;
 });
-
-const handshake = (fn) => async (req, res, next) => {
-  try {
-    await fn(req, res);
-  } catch (error) {
-    if (error instanceof HttpError) {
-      return res.status(error.status).json({ error: error.message, code: error.code, details: error.details });
-    }
-    if (error?.issues) {
-      return res.status(400).json({
-        error: error.issues[0]?.message ?? 'Invalid request',
-        code: 'VALIDATION',
-        details: error.issues,
-      });
-    }
-    next(error);
-  }
-};
 
 const body = (schema) => (req) => {
   const parsed = schema.safeParse(req.body ?? {});
@@ -511,17 +494,8 @@ export function createApi(store, { demoMode = true } = {}) {
     res.status(201).json({ package: pkg });
   }));
 
-  // An oversized upload must read as a size problem, not a 500.
-  api.use((error, req, res, next) => {
-    if (error?.type === 'entity.too.large') {
-      return res.status(413).json({
-        error: 'That photo is over the 2.5 MB limit. Take it again at a smaller size.',
-        code: 'EVIDENCE_TOO_LARGE',
-      });
-    }
-    return next(error);
-  });
-
+  // Errors raised inside this router (HttpError, zod, oversized body) travel to
+  // the single mapper in server/lib/http.js, so every response shares one shape.
   return api;
 }
 

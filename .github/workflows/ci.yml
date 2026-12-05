@@ -27,14 +27,16 @@ jobs:
       - name: Install
         run: npm ci
 
-      # 57 tests: chainage algebra, the state machine, revocation (variant B),
+      # Build first: web/dist is gitignored, and the HTTP contract test asserts
+      # that the SPA fallback serves the built app.
+      - name: Build the UI
+        run: npm run build
+
+      # 59 tests: chainage algebra, the state machine, revocation (variant B),
       # stretch endpoints (time-travel, PDF/CSV), live HTTP contract and the
       # operations surface (probes, request ids, error codes, lockout, config).
       - name: Test
         run: npm test
-
-      - name: Build the UI
-        run: npm run build
 
       # A one-command start is a promise; prove it boots and answers.
       - name: Smoke test the running server

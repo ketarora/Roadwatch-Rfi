@@ -188,6 +188,40 @@ test('asOf time-travel preserves historical progress prior to a later revocation
   assert.ok(histStrip.segments.every((s) => s.status === 'approved'));
 });
 
+/*
+ * Requirement 6: a stretch whose base layer was approved over 30 days ago and
+ * whose next layer has not started. "Started" is measured per metre, not per
+ * stretch: work on 0+000-0+500 must not hide the idle 0+500-5+000 behind it.
+ */
+test('stuck stretches report only the kilometres the next layer has not started', () => {
+  const f = fixture();
+  approved(f.store, f, 'EMBANKMENT', 0, 5000);
+  approved(f.store, f, 'SUBGRADE', 0, 5000);
+
+  // Backdate the SUBGRADE approval so it counts as idle for over 30 days.
+  const past40 = new Date(Date.now() - 40 * 864e5).toISOString();
+  const subgradeIds = f.store.all('SELECT id FROM rfis WHERE layer_id = ?', f.layers.SUBGRADE.id)
+    .map((row) => row.id);
+  f.store.run('UPDATE rfis SET created_at = ?, submitted_at = ?, decided_at = ? WHERE layer_id = ?',
+    past40, past40, past40, f.layers.SUBGRADE.id);
+  for (const id of subgradeIds) {
+    f.store.run('UPDATE rfi_segments SET decided_at = ? WHERE rfi_id = ?', past40, id);
+  }
+
+  // GSB has started on 0+000-0+500 only.
+  createRfi(f.store, f.contractor, {
+    packageId: f.pkg.id, layerId: f.layers.GSB.id, fromM: 0, toM: 500, description: 'GSB start',
+  });
+
+  const idle = dashboard(f.store, f.pkg.id).stuck.idleApprovals;
+  assert.deepEqual(
+    idle.map((row) => [row.layerCode, row.nextLayerCode, row.fromM, row.toM]),
+    [['SUBGRADE', 'GSB', 500, 5000]],
+  );
+  assert.equal(idle[0].range, '0+500–5+000');
+  assert.ok(idle[0].daysIdle >= 40, 'the approval itself is still the idle one');
+});
+
 test('weekly progress PDF builds a valid PDF 1.4 binary', () => {
   const f = fixture();
   approved(f.store, f, 'EMBANKMENT', 0, 4000);

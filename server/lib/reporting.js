@@ -5,7 +5,7 @@
  * not-revoked segments, so it can never drift from the approvals that caused
  * it — and a revoked approval drops it immediately.
  */
-import { coveredLength, fmtRange, union } from './chainage.js';
+import { coveredLength, fmtRange, subtract, union } from './chainage.js';
 import { approvedIntervals, getPackage, getRfi, listLayers, segmentsOf, STATUS_LABEL } from './domain.js';
 
 const OCCUPY = `('submitted','scheduled','inspected','approved','partly_approved')`;
@@ -391,22 +391,27 @@ export function dashboard(store, packageId, nowInput = new Date(), asOf = null) 
               OR (s.status = 'revoked' AND s.revoked_at > ?))`,
       pkg.id, layer.id, new Date(now.getTime() - 30 * DAY).toISOString(), effectiveCutoff, effectiveCutoff,
     );
-    for (const seg of older) {
-      const started = store.get(
-        `SELECT 1 AS ok FROM rfi_segments s JOIN rfis r ON r.id = s.rfi_id
+    // Where the layer above has actually started. A start on one part of an
+    // approved stretch must not mark the whole stretch as taken up, or the
+    // untouched kilometres silently disappear from this list.
+    const started = union(
+      store.all(
+        `SELECT s.from_m, s.to_m FROM rfi_segments s JOIN rfis r ON r.id = s.rfi_id
          WHERE r.package_id = ? AND r.layer_id = ? AND s.status IN ('pending','approved')
            AND (s.revoked_at IS NULL OR s.revoked_at > ?) AND r.created_at <= ?
-           AND s.from_m < ? AND s.to_m > ? LIMIT 1`,
-        pkg.id, next.id, effectiveCutoff, effectiveCutoff, seg.to_m, seg.from_m,
-      );
-      if (!started) {
+         ORDER BY s.from_m`,
+        pkg.id, next.id, effectiveCutoff, effectiveCutoff,
+      ).map((row) => [row.from_m, row.to_m]),
+    );
+    for (const seg of older) {
+      for (const [fromM, toM] of subtract([seg.from_m, seg.to_m], started)) {
         idleApprovals.push({
           rfiId: seg.rfi_id,
-          fromM: seg.from_m,
-          toM: seg.to_m,
+          fromM,
+          toM,
           layerCode: layer.code,
           nextLayerCode: next.code,
-          range: fmtRange(seg.from_m, seg.to_m),
+          range: fmtRange(fromM, toM),
           rfiCode: seg.code,
           approvedAt: seg.decided_at,
           daysIdle: Math.floor((now.getTime() - new Date(seg.decided_at).getTime()) / DAY),

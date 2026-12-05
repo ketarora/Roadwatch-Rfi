@@ -511,28 +511,45 @@ export function decideRfi(store, actor, rfiId, input) {
     const approvedLabel = fmtRange(fromM, toM);
     const rejectedLabel = rejected.map((p) => fmtRange(p.fromM, p.toM)).join(', ');
 
-    // The rejected remainder becomes the next revision for the contractor.
-    const childId = newId();
-    const childFrom = rejected[0].fromM;
-    const childTo = rejected[rejected.length - 1].toM;
-    store.run(
-      `INSERT INTO rfis (id, code, package_id, layer_id, contractor_id, engineer_id, from_m, to_m, description,
-                         status, revision_no, root_id, parent_id, created_at, updated_at, version)
-       VALUES (?, ?, ?, ?, ?, NULL, ?, ?, ?, 'draft', ?, ?, ?, ?, ?, 1)`,
-      childId, `${rootCode(rfi.code)}/R${rfi.revision_no + 1}`, rfi.package_id, rfi.layer_id,
-      rfi.contractor_id, childFrom, childTo, rfi.description, rfi.revision_no + 1, rfi.root_id, rfi.id, at, at,
-    );
-    insertSegments(store, childId, rejected.map((p) => [p.fromM, p.toM]), 'pending');
-    const child = getRfi(store, childId);
+    // The rejected remainder becomes the next revision for the contractor. An
+    // approval in the middle of the stretch leaves two disjoint remainders, and
+    // one RFI stands for one contiguous stretch, so each remainder gets its own
+    // revision: a single child header spanning the approved middle would claim
+    // ground that was just accepted and fail its own layer-order check.
+    const remainders = [];
+    for (const part of rejected) {
+      const last = remainders[remainders.length - 1];
+      if (last && last.toM === part.fromM) last.toM = part.toM;
+      else remainders.push({ fromM: part.fromM, toM: part.toM });
+    }
+
+    const children = remainders.map((run, index) => {
+      const childId = newId();
+      const revisionNo = rfi.revision_no + 1 + index;
+      store.run(
+        `INSERT INTO rfis (id, code, package_id, layer_id, contractor_id, engineer_id, from_m, to_m, description,
+                           status, revision_no, root_id, parent_id, created_at, updated_at, version)
+         VALUES (?, ?, ?, ?, ?, NULL, ?, ?, ?, 'draft', ?, ?, ?, ?, ?, 1)`,
+        childId, `${rootCode(rfi.code)}/R${revisionNo}`, rfi.package_id, rfi.layer_id,
+        rfi.contractor_id, run.fromM, run.toM, rfi.description, revisionNo, rfi.root_id, rfi.id, at, at,
+      );
+      insertSegments(store, childId, [[run.fromM, run.toM]], 'pending');
+      const child = getRfi(store, childId);
+      auditRfi(store, actor, child, 'create',
+        `Revision R${revisionNo} opened for ${fmtRange(run.fromM, run.toM)}`);
+      return child;
+    });
 
     auditStatus(store, actor, rfi, STATUS.inspected, STATUS.partly_approved,
       `Approved ${approvedLabel}, rejected ${rejectedLabel}`);
     auditRfi(store, actor, rfi, 'partial_approval',
       `Approved ${approvedLabel} (${(approvedMetres / 1000).toFixed(3)} km); rejected ${rejectedLabel}`);
-    auditRfi(store, actor, child, 'create',
-      `Revision R${child.revision_no} opened for ${fmtRange(childFrom, childTo)}`);
     clearAtRisk(store, actor, rfi, layer);
-    return { ...getRfi(store, rfi.id), childRevision: child };
+    return {
+      ...getRfi(store, rfi.id),
+      childRevision: children[0] ?? null,
+      childRevisions: children,
+    };
   });
 }
 /** Contractor corrects rejected work: a new revision of the same RFI number. */

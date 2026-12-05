@@ -4,7 +4,7 @@ import { fixture, toInspected } from './helpers.js';
 import {
   createRfi, decideRfi, inspectRfi, resubmitRfi, revokeApproval, scheduleRfi, submitRfi,
 } from '../server/lib/domain.js';
-import { packageProgress, stripView } from '../server/lib/reporting.js';
+import { listRfis, packageProgress, stripView } from '../server/lib/reporting.js';
 
 /** Raise an RFI and drive it all the way to approved. */
 function approved(store, f, layerCode, fromM, toM, reason) {
@@ -92,6 +92,39 @@ test('partial approval splits the RFI, keeps 0.3 km and opens revision R2', () =
     (error) => error.code === 'REVISION_EXISTS');
   const wmmAfter = packageProgress(f.store, f.pkg.id).layers.find((l) => l.layer.code === 'WMM');
   assert.equal(wmmAfter.approvedKm.toFixed(3), '0.300');
+});
+
+test('an interior partial approval opens one revision per rejected remainder', () => {
+  const f = fixture();
+  approved(f.store, f, 'EMBANKMENT', 0, 20000);
+  approved(f.store, f, 'SUBGRADE', 0, 20000);
+  approved(f.store, f, 'GSB', 0, 20000);
+
+  const rfi = draft(f.store, f, 'WMM', 10000, 10500);
+  toInspected(f.store, f.engineer, f.contractor, rfi.id);
+  const decided = decideRfi(f.store, f.engineer, rfi.id, {
+    decision: 'partial', approvedFromM: 10100, approvedToM: 10400, reason: 'Core density low at 10+200',
+  });
+
+  // The approved middle is carved out, so the two rejected ends become two
+  // revisions: neither header may span the ground that was just approved.
+  assert.deepEqual(
+    decided.childRevisions.map((child) => [child.code, child.from_m, child.to_m]),
+    [['PKG-1/WMM/0001/R2', 10000, 10100], ['PKG-1/WMM/0001/R3', 10400, 10500]],
+  );
+  assert.equal(decided.childRevision.code, 'PKG-1/WMM/0001/R2');
+
+  const register = listRfis(f.store, f.manager, { packageId: f.pkg.id });
+  const byCode = (code) => register.find((row) => row.code === code);
+  assert.equal(byCode('PKG-1/WMM/0001/R2').lengthKm.toFixed(3), '0.100');
+  assert.equal(byCode('PKG-1/WMM/0001/R3').lengthKm.toFixed(3), '0.100');
+  assert.equal(byCode('PKG-1/WMM/0001/R2').range, '10+000–10+100');
+
+  // Both remainders clear their own layer-order check and submit.
+  for (const child of decided.childRevisions) {
+    submitRfi(f.store, f.contractor, child.id);
+    assert.equal(f.store.get('SELECT status FROM rfis WHERE id = ?', child.id).status, 'submitted');
+  }
 });
 
 test('the state machine rejects skipped states and the wrong role', () => {

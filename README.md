@@ -78,8 +78,8 @@ docker compose up --build   # builds multi-stage Node 22 Alpine container + pers
 | `npm run serve` | Start server directly using existing `web/dist` |
 | `npm run dev` | Run `node --watch server/index.js` while iterating on backend rules |
 | `npm run build` | Bundle React SPA into `web/dist` |
-| `npm test` | Run all **57 automated tests** (`node --test`: 27 domain/unit + 30 live HTTP contract) |
-| `npm run check` | The full gate CI runs: `npm test` followed by `npm run build` |
+| `npm test` | Run all **59 automated tests** (`node --test`: 29 domain/unit + 30 live HTTP contract) |
+| `npm run check` | The full gate CI runs: `npm run build` followed by `npm test` |
 | `npm run backup` | Write a consistent snapshot (`VACUUM INTO`) to `data/backups/`, pruning to the newest 14 |
 | `npm run seed` | Wipe tables safely (`resetSchema`) and re-seed sample data + site photography (`--fresh` implied) |
 
@@ -211,7 +211,7 @@ flowchart LR
 ```text
 ├── Dockerfile & docker-compose.yml   # Multi-stage build, non-root `node` user, readiness probe, 15 s drain
 ├── .env.example                      # Every supported variable with its default and accepted values
-├── .github/workflows/ci.yml          # Linux + Windows × Node 22 & 24 build, 57 tests, boot smoke & SIGTERM drain
+├── .github/workflows/ci.yml          # Linux + Windows × Node 22 & 24 build, 59 tests, boot smoke & SIGTERM drain
 ├── docs/media/                       # Technical infographics & architecture diagrams
 ├── scripts/backup.js                 # `npm run backup`: VACUUM INTO snapshot + retention, safe while serving
 ├── server/
@@ -230,7 +230,7 @@ flowchart LR
 │       ├── http.js                   # One error contract: HttpError/zod/too-large/bad-JSON -> status + code
 │       ├── log.js                    # text|json logger + one line per request with requestId and duration
 │       └── auth.js                   # scrypt salted hashing, HttpOnly cookie sessions, login lockout throttling
-├── tests/                            # 57 automated tests (in-memory SQLite rules + live HTTP contract process)
+├── tests/                            # 59 automated tests (in-memory SQLite rules + live HTTP contract process)
 └── web/
     ├── public/img/                   # Dual-theme daylight & night engineering photography
     └── src/
@@ -357,7 +357,7 @@ All routes sit under `/api`, validate every body/query with `zod`, scope reads a
 npm test
 ```
 
-All **57 tests** run natively with zero external test frameworks (`node --test`) across an in-memory SQLite domain suite (`27` tests) and a real spawned HTTP contract server (`30` tests, `api.test.js` + `http.test.js`), verified across **Ubuntu & Windows** on **Node 22.x & 24.x** in [`.github/workflows/ci.yml`](.github/workflows/ci.yml):
+All **59 tests** run natively with zero external test frameworks (`node --test`) across an in-memory SQLite domain suite (`29` tests) and a real spawned HTTP contract server (`30` tests, `api.test.js` + `http.test.js`), verified across **Ubuntu & Windows** on **Node 22.x & 24.x** in [`.github/workflows/ci.yml`](.github/workflows/ci.yml):
 
 * **Domain & Chainage Suite (27 tests — `chainage.test.js`, `workflow.test.js`, `invariants.test.js`, `evidence.test.js`)**:
   * Parsing (`12+300`, `0+050`, plain metres), formatting, overlap-once `union`, multi-hole `subtract`.

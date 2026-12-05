@@ -48,6 +48,9 @@ test('http contract', async (t) => {
 
   t.after(async () => {
     if (!child) return;
+    // A server that never booted (missing dependencies, port taken) has already
+    // exited; waiting for a second 'exit' event would hang the whole run.
+    if (child.exitCode !== null || child.signalCode !== null) return;
     const exited = new Promise((resolve) => child.once('exit', resolve));
     child.kill();
     await exited;
@@ -220,9 +223,12 @@ test('http contract', async (t) => {
   });
 
   await t.test('the SPA fallback serves the built app, unknown API paths stay JSON', async () => {
+    // web/dist is gitignored, so `npm test` alone (no build) has to stay green:
+    // without index.html the deep link is a JSON 404 instead of a blank page.
+    const built = fs.existsSync(path.join(process.cwd(), 'web', 'dist', 'index.html'));
     const page = await fetch(`${BASE}/strip`);
-    assert.equal(page.status, 200);
-    assert.match(page.headers.get('content-type'), /text\/html/);
+    assert.equal(page.status, built ? 200 : 404);
+    assert.match(page.headers.get('content-type'), built ? /text\/html/ : /application\/json/);
     const missing = await fetch(`${BASE}/api/does-not-exist`);
     assert.equal(missing.status, 401, 'unauthenticated first');
   });

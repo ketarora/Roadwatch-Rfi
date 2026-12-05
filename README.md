@@ -4,7 +4,8 @@
 
 ** · Variant B (Live Approval Revocation) · All 3 Stretch Goals Implemented**
 
-Live Link - https://roadwatch-rfi.onrender.com/
+**Live Link - https://roadwatch-rfi.onrender.com/**
+
 *Request-for-Inspection workflow for highway packages where the server enforces road-layer order along every metre of chainage, partial approvals split revisions automatically, and progress is computed strictly from approved stretches.*
 
 [![Node.js 22+ & 24](https://img.shields.io/badge/Node.js-22%2B%20%7C%2024-3cd99f?style=for-the-badge&logo=node.js&logoColor=white)](#2-one-command-quickstart)

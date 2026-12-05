@@ -100,19 +100,9 @@ export default function Login({ theme = 'dark', onToggleTheme, onSignedIn }) {
         <div className="hero-foot">
           <div>
             {activeAccount && (
-              <div className="hero-role-card">
-                <div className="hero-role-top">
-                  <span className="hero-role-pill">{ROLE_LABEL[activeAccount.role]} · {activeFocus.badge}</span>
-                  <span className="mono tiny" style={{ color: '#cbd5e1' }}>
-                    {hoverEmail ? 'Hover preview' : 'Active selection'}: {activeAccount.name}
-                  </span>
-                </div>
-                <div className="hero-role-head">{activeFocus.headline}</div>
-                <div className="hero-role-points">
-                  {activeFocus.points.map((pt) => (
-                    <span key={pt}>· {pt}</span>
-                  ))}
-                </div>
+              <div className="hero-role-bar" title={activeFocus.points.join(' · ')}>
+                <span className="hero-role-pill">{ROLE_LABEL[activeAccount.role]} · {activeAccount.name}</span>
+                <span className="hero-role-head">{activeFocus.headline}</span>
               </div>
             )}
             <h1>Progress verified, metre by metre.</h1>
@@ -136,7 +126,7 @@ export default function Login({ theme = 'dark', onToggleTheme, onSignedIn }) {
             </div>
           </div>
 
-          <HighwaySpecimen3D height={252} title="IRC-37 Pavement Structure" />
+          <HighwaySpecimen3D height={164} title="IRC-37 Pavement Structure" />
         </div>
       </section>
 

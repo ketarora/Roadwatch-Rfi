@@ -572,7 +572,7 @@ html[data-theme="light"] .banner { color: #7a4b00; }
 .login { background: var(--bg); }
 .login-visual {
   isolation: isolate;
-  padding: 36px 42px;
+  padding: 28px 34px;
   border-right: 1px solid var(--line);
   background: #07090d;
   color: #f8fafc;
@@ -584,13 +584,13 @@ html[data-theme="light"] .banner { color: #7a4b00; }
 .hero-photo {
   position: absolute; inset: 0; width: 100%; height: 100%;
   object-fit: cover; z-index: 0;
-  filter: brightness(0.84) saturate(1.02) contrast(1.04);
-  transform: scale(1.03);
+  filter: brightness(0.92) saturate(1.04) contrast(1.04);
+  transform: scale(1.02);
 }
 .hero-veil {
   position: absolute; inset: 0; z-index: 1;
   background:
-    linear-gradient(180deg, rgba(7, 10, 16, 0.62) 0%, rgba(7, 10, 16, 0.14) 42%, rgba(7, 10, 16, 0.88) 78%, #070a10 100%);
+    linear-gradient(180deg, rgba(7, 10, 16, 0.44) 0%, rgba(7, 10, 16, 0.04) 36%, rgba(7, 10, 16, 0.16) 58%, rgba(7, 10, 16, 0.86) 84%, #070a10 100%);
 }
 
 .hero-top {
@@ -604,20 +604,20 @@ html[data-theme="light"] .banner { color: #7a4b00; }
 }
 
 .hero-foot {
-  display: grid; grid-template-columns: minmax(0, 1.08fr) minmax(270px, 340px);
-  gap: 28px; align-items: end; margin-top: auto;
+  display: grid; grid-template-columns: minmax(0, 1fr) minmax(255px, 295px);
+  gap: 22px; align-items: end; margin-top: auto;
 }
 .login-visual h1 {
-  font-size: clamp(28px, 2.8vw, 42px);
-  line-height: 1.05; font-weight: 600; letter-spacing: -0.04em;
-  max-width: 14ch; margin: 0 0 12px; color: #ffffff;
+  font-size: clamp(26px, 2.45vw, 36px);
+  line-height: 1.06; font-weight: 600; letter-spacing: -0.04em;
+  max-width: 14ch; margin: 0 0 8px; color: #ffffff;
 }
 .login-visual p {
-  color: #cbd5e1; max-width: 44ch; font-size: 13.5px; line-height: 1.58;
+  color: #cbd5e1; max-width: 40ch; font-size: 13px; line-height: 1.5;
 }
 .hero-metrics {
-  display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 14px;
-  margin-top: 22px; padding-top: 16px; border-top: 1px solid rgba(255, 255, 255, 0.16);
+  display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px;
+  margin-top: 14px; padding-top: 12px; border-top: 1px solid rgba(255, 255, 255, 0.16);
 }
 .hero-metric strong { display: block; font-family: var(--display); font-size: 18px; color: #ffffff; letter-spacing: -0.02em; }
 .hero-metric span { display: block; font-size: 11px; color: #94a3b8; margin-top: 2px; }
@@ -638,7 +638,7 @@ html[data-theme="light"] .card .specimen-frame {
 }
 .specimen-head {
   display: flex; align-items: center; justify-content: space-between; gap: 8px;
-  padding: 9px 12px; border-bottom: 1px solid rgba(255, 255, 255, 0.1);
+  padding: 6px 10px; border-bottom: 1px solid rgba(255, 255, 255, 0.1);
   color: #cbd5e1;
 }
 .specimen-btn {
@@ -676,19 +676,19 @@ html[data-theme="light"] .card .specimen-frame {
   color: #cbd5e1; font-family: var(--mono); font-size: 9.5px; white-space: nowrap;
 }
 .specimen-foot {
-  display: flex; align-items: center; justify-content: space-between; padding: 8px 12px;
+  display: flex; align-items: center; justify-content: space-between; padding: 6px 10px;
   border-top: 1px solid rgba(255, 255, 255, 0.08); color: #94a3b8;
 }
 .specimen-chips {
-  display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); gap: 4px;
-  padding: 7px 10px; border-top: 1px solid rgba(255, 255, 255, 0.08);
+  display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); gap: 3px;
+  padding: 5px 8px; border-top: 1px solid rgba(255, 255, 255, 0.08);
   background: rgba(7, 10, 17, 0.9);
 }
 .specimen-chip {
-  display: inline-flex; align-items: center; justify-content: center; gap: 4px;
-  padding: 4px 6px; border-radius: 6px; border: 1px solid rgba(255, 255, 255, 0.14);
+  display: inline-flex; align-items: center; justify-content: center; gap: 3px;
+  padding: 3px 3px; border-radius: 5px; border: 1px solid rgba(255, 255, 255, 0.14);
   background: rgba(255, 255, 255, 0.04); color: #cbd5e1;
-  font-family: var(--mono); font-size: 9.5px; font-weight: 600; cursor: pointer;
+  font-family: var(--mono); font-size: 8.8px; font-weight: 600; cursor: pointer;
   white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
   transition: border-color 0.15s, background 0.15s, color 0.15s;
 }
@@ -774,18 +774,17 @@ html[data-theme="light"] .card .specimen-frame {
   border-color: var(--brand); background: var(--brand-soft);
   box-shadow: 0 0 0 1px var(--brand-line);
 }
-.hero-role-card {
-  margin-bottom: 16px; padding: 11px 14px; border-radius: 11px;
+.hero-role-bar {
+  display: inline-flex; flex-direction: column; gap: 2px;
+  margin-bottom: 10px; padding: 6px 11px; border-radius: 9px;
   border: 1px solid rgba(245, 184, 46, 0.34);
-  background: rgba(9, 13, 21, 0.72); backdrop-filter: blur(10px);
+  background: rgba(9, 13, 21, 0.68); backdrop-filter: blur(8px);
 }
-.hero-role-top { display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap; }
 .hero-role-pill {
-  font-family: var(--mono); font-size: 10px; font-weight: 600; letter-spacing: 0.08em; text-transform: uppercase;
+  font-family: var(--mono); font-size: 9.5px; font-weight: 600; letter-spacing: 0.06em; text-transform: uppercase;
   color: #f5b82e;
 }
-.hero-role-head { font-size: 13px; font-weight: 560; color: #ffffff; margin-top: 4px; }
-.hero-role-points { display: flex; flex-wrap: wrap; gap: 6px 12px; margin-top: 6px; font-size: 11px; color: #cbd5e1; }
+.hero-role-head { font-size: 11.5px; font-weight: 500; color: #f1f5f9; }
 
 /* ---------------------------------------------------------- architectural project header & minimaps */
 
